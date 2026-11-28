@@ -2,9 +2,17 @@
 
 ## Project
 
-Ada is a personal AI assistant for Android that brings Hermes to a phone. People can chat or send voice notes and ask Ada to perform useful phone actions, such as setting an alarm, switching on the flashlight, or ringing the phone. The goal is to make those actions feel natural and dependable in conversation.
+Ada is a native Android client for personal AI assistants. Hermes is the first integration. Ada will let people choose a connected assistant for a conversation and use text or voice to request phone actions. A second real assistant integration should demonstrate that the same Android action flow works across backends.
 
 Treat the user's control, privacy, and trust as core product requirements. Phone actions must be understandable, permission-aware, and clear about whether they succeeded. Never claim an action happened unless the implementation or device confirms it. Prefer explicit confirmation for consequential, privacy-sensitive, or hard-to-reverse actions; keep harmless actions fast.
+
+## Technical direction
+
+- Build the Android app in Kotlin with Jetpack Compose, ViewModel, and coroutines. Start with one Gradle app module.
+- Use a small assistant adapter interface. Verify that Hermes can send a structured phone action request and receive the result before settling the adapter contract.
+- Keep phone action execution in Ada. Validate typed requests against supported actions, check device capabilities and permissions, and return the outcome for each action. Use request IDs to prevent duplicate execution on retries.
+- First milestone: turn on the flashlight from a Hermes text conversation and report the outcome confirmed by Android on a physical phone. Verify the unavailable flashlight path as well.
+- Add push-to-talk with a visible, editable transcript, then a timer handoff to Android Clock. Report the handoff unless Ada can verify that the timer started. Demonstrate the same action flow with a second assistant before expanding the action catalog.
 
 ## Competition objective
 
