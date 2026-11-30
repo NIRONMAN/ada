@@ -1,6 +1,6 @@
 # Ada
 
-Ada is an Android client that lets personal AI assistants act on your phone. Ask your assistant to turn on the flashlight or start a timer, and Ada shows what Android did. Hermes is the first planned integration.
+Ada is an Android client that lets personal AI assistants act on your phone. Ask your assistant to turn on the flashlight or start a timer, and Ada shows what Android did. Hermes is the first assistant integration.
 
 ## How it works
 
@@ -10,7 +10,22 @@ Ada is an Android client that lets personal AI assistants act on your phone. Ask
 
 ## Development status
 
-Ada is in early development. The Android app and installable release are still pending.
+Ada has a native text chat and a local demo. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
+
+## Run the chat foundation
+
+Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 or newer device or emulator. Open the project in Android Studio or run:
+
+```sh
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Launch Ada and send a message in **Local demo** to try the interface without a backend. To use Hermes, choose **Assistant**, enter your gateway’s full HTTPS chat completions URL (for example, `https://hermes.example.com/v1/chat/completions`) and API key, then select **Use Hermes**. The gateway must be reachable from the phone with a trusted certificate. See the [Hermes API Server setup](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server).
+
+Ada keeps chat history and connection settings in memory. It sends the current conversation to the configured Hermes server when you send a message. Switching assistants starts a new conversation.
+
+## Milestones
 
 | Milestone | What it demonstrates |
 | --- | --- |
@@ -19,6 +34,6 @@ Ada is in early development. The Android app and installable release are still p
 | Second assistant | The same phone action flow works with another backend. |
 | Competition release | An installable APK, setup instructions, a demo, and the Codex Evidence Pack. |
 
-The planned stack is Kotlin, Jetpack Compose, ViewModel, and coroutines in a single Gradle app module. Assistant adapters handle backend communication. Ada executes supported actions with native Android APIs.
+The app uses Kotlin 2.1, Jetpack Compose, ViewModel, and coroutines in a single Gradle app module. The assistant adapter covers text chat. The phone-action contract will follow a verified structured Hermes request and result round trip.
 
 See [AGENTS.md](AGENTS.md) for the project’s engineering and competition workflow.
