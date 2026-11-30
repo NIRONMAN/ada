@@ -1,0 +1,88 @@
+name: Android CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Test, lint, and build APK
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push'
+        with:
+          name: ada-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ada-apk
+      - name: Publish latest APK and remove older releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          is_current_main() {
+            local head
+            head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha') || exit 1
+            [[ "$head" == "$GITHUB_SHA" ]]
+          }
+
+          if ! is_current_main; then
+            echo 'A newer commit is on main. Skipping release.'
+            exit 0
+          fi
+
+          tag="ada-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mv app-debug.apk Ada.apk
+          gh release create "$tag" Ada.apk --draft --target "$GITHUB_SHA" \
+            --title 'Ada Android APK' \
+            --notes "Debug APK for commit $GITHUB_SHA. Android 8.0 or newer."
+
+          if ! is_current_main; then
+            echo 'A newer commit arrived during upload. Skipping publication.'
+            gh release delete "$tag" --yes
+            exit 0
+          fi
+
+          gh release edit "$tag" --draft=false --latest
+          older_releases=$(gh api "repos/$GH_REPO/releases" --paginate \
+            --jq ".[] | select(.tag_name != \"$tag\") | .id")
+          while IFS= read -r release_id; do
+            [[ -n "$release_id" ]] || continue
+            gh api --method DELETE "repos/$GH_REPO/releases/$release_id"
+          done <<< "$older_releases"

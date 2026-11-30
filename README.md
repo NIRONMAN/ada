@@ -12,6 +12,12 @@ Ada is an Android client that lets personal AI assistants act on your phone. Ask
 
 Ada has a native text chat. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
 
+## Download the APK
+
+Download `Ada.apk` from [the latest GitHub release](https://github.com/NIRONMAN/ada/releases/latest). The APK is a debug build for Android 8.0 or newer. The signing key can change between builds, so Android may require uninstalling the previous build before installing an update. Uninstalling removes Ada’s saved settings.
+
+GitHub Actions builds and checks pull requests targeting `main` and pushes to `main`. Only a successful build of the current `main` commit can publish. Each new run for `main` or for the same pull request cancels its superseded run. The release job removes all older GitHub release entries and their assets, including manually created releases. Git tags are retained.
+
 ## Run the chat foundation
 
 Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 or newer device or emulator. Open the project in Android Studio or run:
