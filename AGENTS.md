@@ -55,6 +55,7 @@ Use the workshop flow for checkpoints: **Explain → Diagram → Test → Fix �
 - Handle denied permissions, unavailable hardware, malformed requests, timeouts, and action failures gracefully. Never silently substitute a different action.
 - For fixes, follow the workshop's safe-fix rules: read before touching code; pin current behavior with tests; change only ticket-related modules; make the smallest fix that works; never test against real data; and review the diff before opening a pull request.
 - Keep secrets out of source control. Treat voice recordings and conversation content as sensitive; collect and retain only what the feature needs, and explain relevant behavior in the product.
+- For physical-device Hermes testing, read `HERMES_ENDPOINT` and `HERMES_TOKEN` from the ignored local `.env` when available. Enter them at runtime in Ada’s Settings tab when the endpoint supports Ada’s chat protocol. Keep the file owner-readable only. Never include test credentials or deployment URLs in commits, logs, screenshots, evidence, or APKs.
 - Prefer accessible controls, clear status feedback, and a usable experience on a real phone. Avoid adding dependencies or abstractions without a concrete benefit.
 - Do not mark work complete based only on code changes. Summarize what changed, what was checked, and any known limitations.
 

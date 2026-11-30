@@ -21,7 +21,7 @@ Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Launch Ada and send a message in **Local demo** to try the interface without a backend. To use Hermes, choose **Assistant**, enter your gateway’s full HTTPS chat completions URL (for example, `https://hermes.example.com/v1/chat/completions`) and API key, then select **Use Hermes**. The gateway must be reachable from the phone with a trusted certificate. See the [Hermes API Server setup](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server).
+Launch Ada and send a message in **Local demo** to try the interface without a backend. To use Hermes, open **Settings**, enter your gateway’s full HTTPS chat completions URL (for example, `https://hermes.example.com/v1/chat/completions`) and API key, then select **Use Hermes**. The gateway must be reachable from the phone with a trusted certificate. See the [Hermes API Server setup](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server).
 
 Ada keeps chat history and connection settings in memory. It sends the current conversation to the configured Hermes server when you send a message. Switching assistants starts a new conversation.
 
