@@ -1,0 +1,90 @@
+package dev.ada.mobile
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class HermesGatewayAssistantTest {
+    @Test
+    fun matchesTheReplyToTheSubmittedTurnAndReusesTheSession() {
+        withGateway(billingError = false) { assistant, server ->
+            val first = Message(Role.USER, "first")
+            val second = Message(Role.USER, "second")
+            runBlocking {
+                val reply = assistant.reply(listOf(first))
+                assertEquals("Reply to first", reply)
+                assertEquals("Reply to second", assistant.reply(listOf(first, Message(Role.ASSISTANT, reply), second)))
+            }
+            assertEquals(1, server.requestCount)
+            assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun reportsBillingFailureInsteadOfDisplayingItAsAnAssistantReply() {
+        withGateway(billingError = true) { assistant, _ ->
+            val failure = assertThrows(HermesTurnException::class.java) {
+                runBlocking { assistant.reply(listOf(Message(Role.USER, "hello"))) }
+            }
+            assertEquals("Hermes could not reply because its model provider reported a billing issue.", failure.message)
+        }
+    }
+
+    private fun withGateway(
+        billingError: Boolean,
+        test: (HermesGatewayAssistant, MockWebServer) -> Unit,
+    ) {
+        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+        val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+        val client = OkHttpClient.Builder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
+
+        MockWebServer().use { server ->
+            server.useHttps(serverTls.sslSocketFactory(), false)
+            server.enqueue(MockResponse().withWebSocketUpgrade(TestGateway(billingError)))
+            HermesGatewayAssistant(server.url("/").toString(), "test-token", client).use { assistant ->
+                test(assistant, server)
+            }
+        }
+    }
+
+    private class TestGateway(private val billingError: Boolean) : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val request = JSONObject(text)
+            val id = request.getInt("id")
+            when (request.getString("method")) {
+                "session.create" -> {
+                    webSocket.send(response(id, JSONObject().put("session_id", "test-session")))
+                }
+                "prompt.submit" -> {
+                    val params = request.getJSONObject("params")
+                    val admission = "turn-$id"
+                    val reply = "Reply to ${params.getString("text")}"
+                    webSocket.send(response(id, JSONObject().put("admission_id", admission)))
+                    webSocket.send(completion(params.getString("session_id"), "unrelated", "Ignore this reply"))
+                    webSocket.send(completion(params.getString("session_id"), admission, reply))
+                }
+            }
+        }
+
+        private fun response(id: Int, result: JSONObject) =
+            JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result).toString()
+
+        private fun completion(session: String, admission: String, text: String): String {
+            val payload = JSONObject().put("text", text)
+            if (billingError) payload.put("status", "error").put("failure_reason", "billing")
+            val event = JSONObject().put("session_id", session).put("type", "message.complete")
+                .put("admission_id", admission).put("payload", payload)
+            return JSONObject().put("jsonrpc", "2.0").put("method", "event").put("params", event).toString()
+        }
+    }
+}

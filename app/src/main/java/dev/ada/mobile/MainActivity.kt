@@ -205,8 +205,8 @@ private fun HermesSettings(
             value = endpoint,
             onValueChange = { endpoint = it; invalid = false },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Hermes HTTPS endpoint") },
-            placeholder = { Text("https://host/v1/chat/completions") },
+            label = { Text("Hermes gateway URL") },
+            placeholder = { Text("wss://hermes.example.com") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             singleLine = true,
         )
@@ -221,7 +221,7 @@ private fun HermesSettings(
         )
         if (invalid) {
             Text(
-                "Enter a valid HTTPS endpoint and API token.",
+                "Enter a secure gateway URL and API token.",
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )

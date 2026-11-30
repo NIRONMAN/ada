@@ -30,12 +30,19 @@ class ChatViewModel : ViewModel() {
     fun connectHermes(address: String, token: String): Boolean {
         if (state.value.sending) return false
         val connection = try {
-            HermesAssistant(URL(address.trim()), token.trim())
+            val endpoint = address.trim()
+            val key = token.trim()
+            if (endpoint.startsWith("https://") && URL(endpoint).path.endsWith("/v1/chat/completions")) {
+                HermesAssistant(URL(endpoint), key)
+            } else {
+                HermesGatewayAssistant(endpoint, key)
+            }
         } catch (_: MalformedURLException) {
             return false
         } catch (_: IllegalArgumentException) {
             return false
         }
+        (assistant as? AutoCloseable)?.close()
         assistant = connection
         mutableState.value = ChatState(assistantName = "Hermes")
         return true
@@ -43,8 +50,13 @@ class ChatViewModel : ViewModel() {
 
     fun useDemo() {
         if (state.value.sending || assistant === DemoAssistant) return
+        (assistant as? AutoCloseable)?.close()
         assistant = DemoAssistant
         mutableState.value = ChatState()
+    }
+
+    override fun onCleared() {
+        (assistant as? AutoCloseable)?.close()
     }
 
     fun send() {
@@ -62,12 +74,13 @@ class ChatViewModel : ViewModel() {
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 mutableState.value = state.value.copy(
                     messages = current.messages,
                     draft = current.draft,
                     sending = false,
-                    error = "No reply received. Check your connection settings before sending again.",
+                    error = if (failure is HermesTurnException) failure.message else
+                        "No reply received. Check your connection settings before sending again.",
                 )
             }
         }
