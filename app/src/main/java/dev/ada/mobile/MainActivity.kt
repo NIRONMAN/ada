@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -29,9 +30,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 
 class MainActivity : ComponentActivity() {
-    private val chat by viewModels<ChatViewModel>()
+    private val chat by viewModels<ChatViewModel> {
+        viewModelFactory {
+            initializer { ChatViewModel(AndroidHermesCredentialStore(applicationContext)) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,46 +65,45 @@ private val AdaColors = lightColorScheme(
 @Composable
 private fun AdaScreen(chat: ChatViewModel) {
     val state by chat.state.collectAsStateWithLifecycle()
-    var settingsSelected by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = settingsSelected) { settingsSelected = false }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showSettings) { showSettings = false }
 
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("Ada", fontWeight = FontWeight.Bold)
-                            Text(state.assistantName, style = MaterialTheme.typography.labelMedium)
+            TopAppBar(
+                title = { Text(if (showSettings) "Settings" else "Ada", fontWeight = FontWeight.Bold) },
+                actions = {
+                    if (showSettings) {
+                        TextButton(onClick = { showSettings = false }) { Text("Done") }
+                    } else {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
                         }
-                    },
-                )
-                PrimaryTabRow(selectedTabIndex = if (settingsSelected) 1 else 0) {
-                    Tab(selected = !settingsSelected, onClick = { settingsSelected = false }, text = { Text("Chat") })
-                    Tab(selected = settingsSelected, onClick = { settingsSelected = true }, text = { Text("Settings") })
-                }
-            }
+                    }
+                },
+            )
         },
     ) { padding ->
         val content = Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)
-        if (settingsSelected) {
+        if (showSettings) {
             HermesSettings(
                 modifier = content,
                 sending = state.sending,
-                onDemo = { chat.useDemo(); settingsSelected = false },
-                onConnect = { endpoint, token ->
-                    chat.connectHermes(endpoint, token).also { if (it) settingsSelected = false }
+                savedEndpoint = state.endpoint,
+                onForget = chat::forgetHermes,
+                onSave = { endpoint, token ->
+                    chat.connectHermes(endpoint, token).also { if (it == null) showSettings = false }
                 },
             )
         } else {
-            ChatScreen(chat, state, content)
+            ChatScreen(chat, state, content) { showSettings = true }
         }
     }
 }
 
 @Composable
-private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier) {
+private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier, onSettings: () -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) listState.scrollToItem(state.messages.lastIndex)
@@ -110,14 +116,21 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.Start,
             ) {
-                Text("Start a conversation", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    if (state.endpoint == null) "Connect Hermes" else "Start a conversation",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (state.assistantName == "Local demo")
-                        "Try the local demo or connect Hermes in Settings."
+                    if (state.endpoint == null)
+                        "Enter your gateway URL and API token to start chatting."
                     else "Messages in this chat are sent to your configured Hermes server.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
+                if (state.endpoint == null) {
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onSettings) { Text("Open Settings") }
+                }
             }
         } else {
             LazyColumn(
@@ -127,12 +140,12 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(state.messages) { message ->
-                    MessageBubble(message, state.assistantName)
+                    MessageBubble(message)
                 }
             }
         }
 
-        val status = if (state.sending) "Waiting for ${state.assistantName}…" else state.error
+        val status = if (state.sending) "Waiting for Hermes…" else state.error
         if (status != null) {
             Text(
                 status,
@@ -153,12 +166,12 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
                 onValueChange = chat::editDraft,
                 modifier = Modifier.weight(1f),
                 label = { Text("Message") },
-                enabled = !state.sending,
+                enabled = state.endpoint != null && !state.sending,
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { chat.send() }),
             )
-            Button(onClick = chat::send, enabled = state.draft.isNotBlank() && !state.sending) {
+            Button(onClick = chat::send, enabled = state.endpoint != null && state.draft.isNotBlank() && !state.sending) {
                 Text("Send")
             }
         }
@@ -166,7 +179,7 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
 }
 
 @Composable
-private fun MessageBubble(message: Message, assistantName: String) {
+private fun MessageBubble(message: Message) {
     val fromUser = message.role == Role.USER
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start) {
         Surface(
@@ -176,7 +189,7 @@ private fun MessageBubble(message: Message, assistantName: String) {
                 else MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(if (fromUser) "You" else assistantName, style = MaterialTheme.typography.labelMedium)
+                Text(if (fromUser) "You" else "Hermes", style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(message.text, style = MaterialTheme.typography.bodyLarge)
             }
@@ -188,22 +201,23 @@ private fun MessageBubble(message: Message, assistantName: String) {
 private fun HermesSettings(
     modifier: Modifier,
     sending: Boolean,
-    onDemo: () -> Unit,
-    onConnect: (String, String) -> Boolean,
+    savedEndpoint: String?,
+    onForget: () -> String?,
+    onSave: (String, String) -> String?,
 ) {
-    var endpoint by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
-    var invalid by remember { mutableStateOf(false) }
+    var endpoint by remember(savedEndpoint) { mutableStateOf(savedEndpoint.orEmpty()) }
+    var token by remember(savedEndpoint) { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Hermes connection", style = MaterialTheme.typography.titleLarge)
-        Text("Ada keeps connection details in memory. Switching assistants starts a new chat.")
+        Text("Ada saves your connection securely on this device.")
         OutlinedTextField(
             value = endpoint,
-            onValueChange = { endpoint = it; invalid = false },
+            onValueChange = { endpoint = it; error = null },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Hermes gateway URL") },
             placeholder = { Text("wss://hermes.example.com") },
@@ -212,26 +226,31 @@ private fun HermesSettings(
         )
         OutlinedTextField(
             value = token,
-            onValueChange = { token = it; invalid = false },
+            onValueChange = { token = it; error = null },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("API token") },
+            supportingText = if (savedEndpoint != null && endpoint.trim() == savedEndpoint) {
+                { Text("Leave blank to keep the saved token.") }
+            } else null,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
         )
-        if (invalid) {
+        error?.let {
             Text(
-                "Enter a secure gateway URL and API token.",
+                it,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        if (sending) Text("Wait for the current reply before switching assistants.")
-        Button(onClick = { invalid = !onConnect(endpoint, token) }, enabled = !sending) {
-            Text("Use Hermes")
+        if (sending) Text("Wait for the current reply before changing the connection.")
+        Button(onClick = { error = onSave(endpoint, token) }, enabled = !sending) {
+            Text("Save connection")
         }
-        OutlinedButton(onClick = onDemo, enabled = !sending) {
-            Text("Use local demo")
+        if (savedEndpoint != null) {
+            OutlinedButton(onClick = { error = onForget() }, enabled = !sending) {
+                Text("Forget connection")
+            }
         }
     }
 }

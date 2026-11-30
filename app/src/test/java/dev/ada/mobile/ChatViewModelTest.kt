@@ -1,63 +1,59 @@
 package dev.ada.mobile
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
     @Test
-    fun demoAddsOneReplyAndIgnoresDuplicateSendWhileWaiting() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        try {
-            val chat = ChatViewModel()
-            chat.editDraft("  Hello Ada  ")
-            chat.send()
-            chat.send()
-            assertTrue(chat.state.value.sending)
+    fun restoredConnectionCanBeForgotten() {
+        val store = MemoryStore()
+        assertNull(ChatViewModel(store).connectHermes(endpoint, "test-key"))
 
-            runCurrent()
-
-            val state = chat.state.value
-            assertFalse(state.sending)
-            assertEquals("", state.draft)
-            assertEquals(listOf(Role.USER, Role.ASSISTANT), state.messages.map { it.role })
-            assertEquals("Hello Ada", state.messages.first().text)
-            assertTrue(state.messages.last().text.isNotBlank())
-        } finally {
-            Dispatchers.resetMain()
-        }
+        val restored = ChatViewModel(store)
+        assertEquals(endpoint, restored.state.value.endpoint)
+        assertNull(restored.forgetHermes())
+        assertNull(ChatViewModel(store).state.value.endpoint)
     }
 
     @Test
-    fun invalidHermesSettingsPreserveTheCurrentDraft() {
-        val chat = ChatViewModel()
+    fun blankTokenKeepsExistingCredentialOnlyForTheSameEndpoint() {
+        val store = MemoryStore()
+        val chat = ChatViewModel(store)
+        assertNull(chat.connectHermes(endpoint, "test-key"))
+        assertNull(chat.connectHermes(endpoint, ""))
+        assertNotNull(chat.connectHermes("wss://other.example.test", ""))
+        assertEquals(endpoint, store.credentials?.endpoint)
+        assertEquals("test-key", store.credentials?.token)
+    }
+
+    @Test
+    fun invalidSettingsPreserveTheCurrentDraft() {
+        val chat = ChatViewModel(MemoryStore())
         chat.editDraft("Keep this draft")
         val before = chat.state.value
 
-        assertFalse(chat.connectHermes("http://hermes.example.test/v1/chat/completions", "test-key"))
-        assertFalse(chat.connectHermes("https://hermes.example.test/v1/chat/completions", ""))
+        assertNotNull(chat.connectHermes("http://hermes.example.test", "test-key"))
+        assertNotNull(chat.connectHermes(endpoint, ""))
         assertEquals(before, chat.state.value)
     }
 
-    @Test
-    fun switchingAssistantsClearsTheDraft() {
-        val chat = ChatViewModel()
-        chat.editDraft("Demo draft")
+    private class MemoryStore : HermesCredentialStore {
+        var credentials: HermesCredentials? = null
 
-        assertTrue(chat.connectHermes("https://hermes.example.test/v1/chat/completions", "test-key"))
-        assertEquals(ChatState(assistantName = "Hermes"), chat.state.value)
+        override fun load() = credentials
 
-        chat.editDraft("Hermes draft")
-        chat.useDemo()
-        assertEquals(ChatState(), chat.state.value)
+        override fun save(credentials: HermesCredentials) {
+            this.credentials = credentials
+        }
+
+        override fun clear() {
+            credentials = null
+        }
+    }
+
+    private companion object {
+        const val endpoint = "wss://hermes.example.test"
     }
 }

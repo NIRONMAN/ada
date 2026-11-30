@@ -10,49 +10,83 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class ChatState(
-    val assistantName: String = "Local demo",
+    val endpoint: String? = null,
     val messages: List<Message> = emptyList(),
     val draft: String = "",
     val sending: Boolean = false,
     val error: String? = null,
 )
 
-class ChatViewModel : ViewModel() {
-    private var assistant: Assistant = DemoAssistant
+internal class ChatViewModel(private val store: HermesCredentialStore) : ViewModel() {
+    private var assistant: Assistant? = null
+    private var credentials: HermesCredentials? = null
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
+
+    init {
+        try {
+            store.load()?.let { applyConnection(it, createAssistant(it)) }
+        } catch (_: Exception) {
+            mutableState.value = ChatState(error = "Could not restore Hermes settings. Enter them again in Settings.")
+        }
+    }
 
     fun editDraft(text: String) {
         if (state.value.sending) return
         mutableState.value = mutableState.value.copy(draft = text)
     }
 
-    fun connectHermes(address: String, token: String): Boolean {
-        if (state.value.sending) return false
-        val connection = try {
-            val endpoint = address.trim()
-            val key = token.trim()
-            if (endpoint.startsWith("https://") && URL(endpoint).path.endsWith("/v1/chat/completions")) {
-                HermesAssistant(URL(endpoint), key)
-            } else {
-                HermesGatewayAssistant(endpoint, key)
-            }
-        } catch (_: MalformedURLException) {
-            return false
-        } catch (_: IllegalArgumentException) {
-            return false
+    fun connectHermes(address: String, token: String): String? {
+        if (state.value.sending) return "Wait for the current reply before changing the connection."
+        val endpoint = address.trim()
+        val previous = credentials
+        val key = token.trim().ifEmpty {
+            previous?.takeIf { it.endpoint == endpoint }?.token.orEmpty()
         }
-        (assistant as? AutoCloseable)?.close()
-        assistant = connection
-        mutableState.value = ChatState(assistantName = "Hermes")
-        return true
+        if (previous?.endpoint == endpoint && previous.token == key) return null
+
+        val updated = HermesCredentials(endpoint, key)
+        val connection = try {
+            createAssistant(updated)
+        } catch (_: MalformedURLException) {
+            return "Enter a secure gateway URL and API token."
+        } catch (_: IllegalArgumentException) {
+            return "Enter a secure gateway URL and API token."
+        }
+        try {
+            store.save(updated)
+        } catch (_: Exception) {
+            return "Could not save the Hermes connection on this device."
+        }
+        applyConnection(updated, connection)
+        return null
     }
 
-    fun useDemo() {
-        if (state.value.sending || assistant === DemoAssistant) return
+    fun forgetHermes(): String? {
+        if (state.value.sending) return "Wait for the current reply before removing the connection."
+        try {
+            store.clear()
+        } catch (_: Exception) {
+            return "Could not remove the saved Hermes connection."
+        }
+        applyConnection(null, null)
+        return null
+    }
+
+    private fun createAssistant(credentials: HermesCredentials): Assistant {
+        val endpoint = credentials.endpoint
+        if (endpoint.startsWith("https://")) {
+            val url = URL(endpoint)
+            if (url.path.endsWith("/v1/chat/completions")) return HermesAssistant(url, credentials.token)
+        }
+        return HermesGatewayAssistant(endpoint, credentials.token)
+    }
+
+    private fun applyConnection(updated: HermesCredentials?, connection: Assistant?) {
         (assistant as? AutoCloseable)?.close()
-        assistant = DemoAssistant
-        mutableState.value = ChatState()
+        credentials = updated
+        assistant = connection
+        mutableState.value = ChatState(endpoint = updated?.endpoint, draft = state.value.draft)
     }
 
     override fun onCleared() {
@@ -60,6 +94,7 @@ class ChatViewModel : ViewModel() {
     }
 
     fun send() {
+        val activeAssistant = assistant ?: return
         val current = state.value
         val text = current.draft.trim()
         if (text.isEmpty() || current.sending) return
@@ -67,7 +102,7 @@ class ChatViewModel : ViewModel() {
         mutableState.value = current.copy(messages = history, draft = "", sending = true, error = null)
         viewModelScope.launch {
             try {
-                val reply = assistant.reply(history)
+                val reply = activeAssistant.reply(history)
                 mutableState.value = state.value.copy(
                     messages = history + Message(Role.ASSISTANT, reply),
                     sending = false,

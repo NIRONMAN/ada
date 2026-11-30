@@ -18,11 +18,6 @@ interface Assistant {
     suspend fun reply(history: List<Message>): String
 }
 
-object DemoAssistant : Assistant {
-    override suspend fun reply(history: List<Message>): String =
-        "I received your message. Connect Hermes for live replies. Phone actions are still in development."
-}
-
 class HermesAssistant(private val endpoint: URL, private val token: String) : Assistant {
     init {
         require(endpoint.protocol == "https" && endpoint.host.isNotBlank() &&

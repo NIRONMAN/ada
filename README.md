@@ -10,7 +10,7 @@ Ada is an Android client that lets personal AI assistants act on your phone. Ask
 
 ## Development status
 
-Ada has a native text chat and a local demo. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
+Ada has a native text chat. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
 
 ## Run the chat foundation
 
@@ -21,9 +21,9 @@ Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Launch Ada and send a message in **Local demo** to try the interface without a backend. For Hermes, open **Settings**, enter the secure TUI gateway WebSocket URL and bearer token, then select **Use Hermes**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
+Open the **Settings** gear in the top-right corner. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
 
-Ada keeps connection settings and displayed chat history in memory. With the TUI gateway, Ada sends each new message to the same Hermes session, where Hermes can store the conversation. With chat completions, Ada sends the current conversation with each request. Switching assistants starts a new conversation.
+Ada encrypts the gateway URL and token on the device using Android Keystore and restores the connection on launch. Use **Forget connection** in Settings to remove them. Displayed chat history stays in memory. With the TUI gateway, Ada sends each new message to the same Hermes session, where Hermes can store the conversation. With chat completions, Ada sends the current conversation with each request. Changing connection credentials starts a new conversation.
 
 ## Milestones
 
