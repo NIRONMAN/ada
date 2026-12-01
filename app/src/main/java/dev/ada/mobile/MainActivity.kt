@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -206,6 +207,7 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            ActionSuggestions()
             OutlinedTextField(
                 value = state.draft,
                 onValueChange = chat::editDraft,
@@ -218,6 +220,29 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
             )
             Button(onClick = chat::send, enabled = state.endpoint != null && state.draft.isNotBlank() && !state.sending) {
                 Text("Send")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionSuggestions() {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics { contentDescription = "Action suggestions" },
+        ) {
+            Text("+", style = MaterialTheme.typography.headlineSmall)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (action in listOf("Flashlight", "Timer", "Alarm", "Reminder", "Camera", "Ada alert")) {
+                DropdownMenuItem(
+                    text = { Text(action) },
+                    trailingIcon = { Text("Coming soon", style = MaterialTheme.typography.labelSmall) },
+                    enabled = false,
+                    onClick = {},
+                )
             }
         }
     }
