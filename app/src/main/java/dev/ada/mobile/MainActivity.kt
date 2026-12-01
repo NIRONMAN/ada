@@ -2,14 +2,17 @@ package dev.ada.mobile
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
@@ -20,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -28,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
@@ -42,7 +47,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, 0xFF280132.toInt()),
+        )
         setContent {
             MaterialTheme(colorScheme = AdaColors) {
                 AdaScreen(chat)
@@ -52,13 +60,27 @@ class MainActivity : ComponentActivity() {
 }
 
 private val AdaColors = lightColorScheme(
-    primary = Color(0xFF285845),
-    primaryContainer = Color(0xFFDCEDE1),
-    onPrimaryContainer = Color(0xFF15382C),
-    background = Color(0xFFF8F7F2),
-    surface = Color(0xFFF8F7F2),
-    surfaceVariant = Color(0xFFEBEAE3),
-    onSurface = Color(0xFF202821),
+    primary = Color(0xFF60266E),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEEDAF2),
+    onPrimaryContainer = Color(0xFF32133B),
+    secondary = Color(0xFF844A27),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFDFCB),
+    onSecondaryContainer = Color(0xFF391A07),
+    tertiary = Color(0xFF844A27),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFDFCB),
+    onTertiaryContainer = Color(0xFF391A07),
+    background = Color(0xFFFFF9F4),
+    onBackground = Color(0xFF2A1928),
+    surface = Color(0xFFFFF9F4),
+    onSurface = Color(0xFF2A1928),
+    surfaceVariant = Color(0xFFF5E9EE),
+    onSurfaceVariant = Color(0xFF594651),
+    surfaceTint = Color(0xFF60266E),
+    outline = Color(0xFF86717E),
+    outlineVariant = Color(0xFFD9C5D1),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,22 +136,45 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
             Column(
                 Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.Start,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = colorResource(R.color.ada_plum),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ada_logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(72.dp),
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
                 Text(
-                    if (state.endpoint == null) "Connect Hermes" else "Start a conversation",
+                    "Hi, I’m Ada.",
                     style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (state.endpoint == null)
-                        "Enter your gateway URL and API token to start chatting."
-                    else "Messages in this chat are sent to your configured Hermes server.",
+                        "Connect Hermes in Settings to start chatting."
+                    else "What can I help you with?",
                     style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
                 if (state.endpoint == null) {
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = onSettings) { Text("Open Settings") }
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Messages are sent to your configured Hermes server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         } else {
@@ -186,7 +231,7 @@ private fun MessageBubble(message: Message) {
             modifier = Modifier.fillMaxWidth(0.86f),
             shape = MaterialTheme.shapes.large,
             color = if (fromUser) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant,
+                else MaterialTheme.colorScheme.secondaryContainer,
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text(if (fromUser) "You" else "Hermes", style = MaterialTheme.typography.labelMedium)
