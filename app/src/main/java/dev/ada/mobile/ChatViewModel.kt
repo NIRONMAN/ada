@@ -15,10 +15,12 @@ data class ChatState(
     val draft: String = "",
     val sending: Boolean = false,
     val error: String? = null,
+    val notificationRequest: String? = null,
 )
 
 internal class ChatViewModel(private val store: HermesCredentialStore) : ViewModel() {
     private var assistant: Assistant? = null
+    private val handledNotificationRequests = mutableSetOf<String>()
     private var credentials: HermesCredentials? = null
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
@@ -79,11 +81,16 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
             val url = URL(endpoint)
             if (url.path.endsWith("/v1/chat/completions")) return HermesAssistant(url, credentials.token)
         }
-        return HermesGatewayAssistant(endpoint, credentials.token)
+        return HermesGatewayAssistant(endpoint, credentials.token, onNotificationRequest = { requestId ->
+            if (handledNotificationRequests.add(requestId)) {
+                mutableState.value = state.value.copy(notificationRequest = requestId)
+            }
+        })
     }
 
     private fun applyConnection(updated: HermesCredentials?, connection: Assistant?) {
         (assistant as? AutoCloseable)?.close()
+        handledNotificationRequests.clear()
         credentials = updated
         assistant = connection
         mutableState.value = ChatState(endpoint = updated?.endpoint, draft = state.value.draft)

@@ -1,0 +1,4 @@
+<resources>
+    <string name="ada_notification_channel" translatable="false">ada_updates</string>
+    <string name="ada_notification_channel_name">Ada updates</string>
+</resources>

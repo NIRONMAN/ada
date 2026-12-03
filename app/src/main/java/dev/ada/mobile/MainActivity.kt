@@ -46,8 +46,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        NotificationEnrollment(this).reconcile()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createAdaNotificationChannel(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, 0xFF280132.toInt()),
@@ -191,6 +197,10 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
             }
         }
 
+        state.notificationRequest?.let { request ->
+            key(request) { NotificationEnrollmentControls() }
+        }
+
         val status = if (state.sending) "Waiting for Hermes…" else state.error
         if (status != null) {
             Text(
@@ -322,5 +332,8 @@ private fun HermesSettings(
                 Text("Forget connection")
             }
         }
+        HorizontalDivider()
+        Text("Notifications", style = MaterialTheme.typography.titleLarge)
+        NotificationEnrollmentControls()
     }
 }

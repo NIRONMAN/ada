@@ -1,0 +1,3 @@
+name: ada-notifications
+version: "0.1.0"
+description: Set up Ada push notifications from a Hermes Agent conversation.

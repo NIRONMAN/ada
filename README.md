@@ -43,3 +43,47 @@ Ada encrypts the gateway URL and token on the device using Android Keystore and 
 The app uses Kotlin 2.1, Jetpack Compose, ViewModel, and coroutines in a single Gradle app module. The assistant adapter covers text chat. The phone-action contract will follow a verified structured Hermes request and result round trip.
 
 See [AGENTS.md](AGENTS.md) for the project’s engineering and competition workflow.
+
+## Push notifications
+
+Ada can receive Firebase Cloud Messaging (FCM) notification messages. Configure a
+Firebase Android app with package `dev.ada.mobile`, place its
+`google-services.json` in `app/`, and rebuild. Builds without this file still
+support chat and show Firebase as unavailable. The config file is Git-ignored.
+[Firebase Android setup](https://firebase.google.com/docs/android/setup)
+
+On a phone with Google Play services, connect Ada to the Hermes Agent WebSocket
+gateway. Ask Hermes Agent to **turn on Ada notifications**, then tap **Enable
+notifications** in the conversation and allow Android permission. The same
+control is available in Settings. Ada sends its Firebase registration over the
+authenticated gateway connection and shows success after Edith saves it. Ada
+syncs changes automatically. Use **Disable notifications** to remove the
+registration before changing or forgetting the connected Hermes server.
+[FCM registration guidance](https://firebase.google.com/docs/cloud-messaging/manage-tokens)
+
+### Hermes Agent on Edith
+
+The sender, Hermes plugin and skill are under [server/ada-notifications](server/ada-notifications).
+The installer runs on Edith as the Hermes user and uses Python 3 with pip.
+Use an authenticated gateway that advertises `plugin-rpc-v1`. The deployment
+targets a single trusted operator and one current phone. Enabling on another
+phone replaces the recipient.
+
+```sh
+ssh edith 'mkdir -p -m 700 ~/.config/ada-push/source'
+scp -r server/ada-notifications/. edith:.config/ada-push/source/
+ssh edith 'bash ~/.config/ada-push/source/install-edith.sh && ~/.local/bin/hermes plugins enable ada-notifications'
+```
+
+Enable the FCM HTTP v1 API in the Firebase project. Provision a dedicated service
+account in that project with `firebasecloudmessaging.messages.create`. Store its
+JSON credential in Edith’s private `~/.config/ada-push/` directory as
+`service-account.json` with mode `600`. After opt-in, the plugin stores the
+registration in `registrations.db`. The legacy token file remains readable by
+the sender only until the first automated enrollment.
+[FCM sender authentication](https://firebase.google.com/docs/cloud-messaging/send/v1-api)
+
+Run `ssh edith '~/.local/bin/ada-notify --validate-only'` to check the
+configuration without delivering a message. Then ask Hermes Agent to send a
+notification to your Ada phone. The skill sends a generic update and reports
+Firebase acceptance. Check the alert with Ada open and in the background.

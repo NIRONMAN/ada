@@ -6,3 +6,4 @@ local.properties
 *.iml
 .env
 .env.*
+**/google-services.json

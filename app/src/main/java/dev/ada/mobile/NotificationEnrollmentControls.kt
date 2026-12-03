@@ -1,0 +1,71 @@
+package dev.ada.mobile
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+
+@Composable
+internal fun NotificationEnrollmentControls() {
+    val context = LocalContext.current
+    val enrollment = remember(context) { NotificationEnrollment(context) }
+    var localStatus by remember { mutableStateOf<String?>(null) }
+    var openSettings by remember { mutableStateOf(false) }
+    val work by remember(enrollment) { enrollment.updates }.collectAsState(initial = emptyList())
+    val status = remember(work) { enrollment.status }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            if (!enrollment.enable()) localStatus = "Connect to the Hermes Agent gateway first."
+        } else {
+            localStatus = "Notifications are off. Allow them in Android Settings."
+            openSettings = true
+        }
+    }
+    if (!NotificationEnrollment.available(context)) {
+        Text("Firebase is unavailable in this build.")
+        return
+    }
+    val message = localStatus ?: when (status) {
+        "registered" -> "Notifications enabled."
+        "pending" -> "Registering with Hermes Agent. Ada will retry if the server is unreachable."
+        "disabling" -> "Removing this phone’s registration."
+        "disabled" -> "Notifications disabled."
+        "permission_needed" -> "Allow notifications in Android Settings to finish registration."
+        "connection_changed" -> "The Hermes connection changed. Enable notifications again for this connection."
+        "not_registered" -> "This phone is no longer registered. Enable notifications again."
+        "server_unavailable", "invalid_registration" -> "Hermes Agent could not register this phone."
+        else -> null
+    }
+    if (message != null) {
+        Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    if (status in listOf("registered", "pending")) {
+        OutlinedButton(onClick = { localStatus = null; enrollment.disable() }) { Text("Disable notifications") }
+    } else if (status != "disabling") {
+        OutlinedButton(onClick = {
+            localStatus = null
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.areNotificationsEnabled()) {
+                if (!enrollment.enable()) localStatus = "Connect to the Hermes Agent gateway first."
+            } else if (Build.VERSION.SDK_INT >= 33 && !openSettings) {
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                )
+            }
+        }) { Text(if (openSettings) "Open Android notification settings" else "Enable notifications") }
+    }
+}

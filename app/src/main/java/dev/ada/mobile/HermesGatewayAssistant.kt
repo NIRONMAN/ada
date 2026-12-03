@@ -10,6 +10,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 
+internal class HermesRpcRejected : IOException("Hermes rejected the request")
+
 internal class HermesTurnException(message: String) : IOException(message)
 
 /** A conversation on an authenticated standalone Hermes TUI gateway. */
@@ -17,6 +19,7 @@ internal class HermesGatewayAssistant(
     endpoint: String,
     token: String,
     private val httpClient: OkHttpClient = client,
+    private val onNotificationRequest: (String) -> Unit = {},
 ) : Assistant, AutoCloseable {
     private val request = Request.Builder()
         .url(endpoint)
@@ -42,6 +45,17 @@ internal class HermesGatewayAssistant(
         } catch (error: Exception) {
             close()
             throw error
+        }
+    }
+
+    suspend fun updateNotificationRegistration(params: JSONObject): String {
+        val control = Connection()
+        try {
+            return withTimeoutOrNull(20_000) {
+                control.rpc("plugin.ada-notifications.registration", params).getString("status")
+            } ?: throw IOException("Hermes registration timed out")
+        } finally {
+            control.close()
         }
     }
 
@@ -105,6 +119,12 @@ internal class HermesGatewayAssistant(
                 }
                 val event = frame.optJSONObject("params")
                 if (frame.optString("method") == "event" &&
+                    event?.optString("type") == "plugin.ada-notifications.enable_requested" &&
+                    event.optString("session_id") == session
+                ) {
+                    event.optJSONObject("payload")?.nonEmptyString("request_id")?.let(onNotificationRequest)
+                }
+                if (frame.optString("method") == "event" &&
                     event?.optString("type") == "message.complete" &&
                     event.optString("session_id") == session
                 ) {
@@ -147,7 +167,7 @@ internal class HermesGatewayAssistant(
         }
 
         private fun result(frame: JSONObject): JSONObject {
-            if (frame.has("error")) throw IOException("Hermes rejected the request")
+            if (frame.has("error")) throw HermesRpcRejected()
             return frame.getJSONObject("result")
         }
 

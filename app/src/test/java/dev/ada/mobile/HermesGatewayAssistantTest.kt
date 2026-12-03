@@ -39,8 +39,28 @@ class HermesGatewayAssistantTest {
         }
     }
 
+    @Test
+    fun onlyShowsNotificationRequestsFromTheActiveConversation() {
+        val shown = mutableListOf<String>()
+        withGateway(billingError = false, onNotificationRequest = shown::add) { assistant, _ ->
+            runBlocking { assistant.reply(listOf(Message(Role.USER, "Enable notifications"))) }
+        }
+        assertEquals(listOf("active-request"), shown)
+    }
+
+    @Test
+    fun registersThroughPrivateRpcWithoutSubmittingAChatPrompt() {
+        withGateway(billingError = false) { assistant, server ->
+            val params = JSONObject().put("operation", "enable").put("token", "fixture-token")
+            assertEquals("registered", runBlocking { assistant.updateNotificationRegistration(params) })
+            assertEquals(1, server.requestCount)
+            assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
+        }
+    }
+
     private fun withGateway(
         billingError: Boolean,
+        onNotificationRequest: (String) -> Unit = {},
         test: (HermesGatewayAssistant, MockWebServer) -> Unit,
     ) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
@@ -51,7 +71,7 @@ class HermesGatewayAssistantTest {
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
             server.enqueue(MockResponse().withWebSocketUpgrade(TestGateway(billingError)))
-            HermesGatewayAssistant(server.url("/").toString(), "test-token", client).use { assistant ->
+            HermesGatewayAssistant(server.url("/").toString(), "test-token", client, onNotificationRequest).use { assistant ->
                 test(assistant, server)
             }
         }
@@ -65,15 +85,33 @@ class HermesGatewayAssistantTest {
                 "session.create" -> {
                     webSocket.send(response(id, JSONObject().put("session_id", "test-session")))
                 }
+                "plugin.ada-notifications.registration" -> {
+                    if (request.getJSONObject("params").optString("token") == "fixture-token") {
+                        webSocket.send(response(id, JSONObject().put("status", "registered")))
+                    } else {
+                        webSocket.close(1002, "Invalid fixture")
+                    }
+                }
                 "prompt.submit" -> {
                     val params = request.getJSONObject("params")
                     val admission = "turn-$id"
                     val reply = "Reply to ${params.getString("text")}"
                     webSocket.send(response(id, JSONObject().put("admission_id", admission)))
+                    if (params.getString("text") == "Enable notifications") {
+                        webSocket.send(notificationRequest("other-session", "ignored-request"))
+                        webSocket.send(notificationRequest(params.getString("session_id"), "active-request"))
+                    }
                     webSocket.send(completion(params.getString("session_id"), "unrelated", "Ignore this reply"))
                     webSocket.send(completion(params.getString("session_id"), admission, reply))
                 }
             }
+        }
+
+        private fun notificationRequest(session: String, requestId: String): String {
+            val event = JSONObject().put("session_id", session)
+                .put("type", "plugin.ada-notifications.enable_requested")
+                .put("payload", JSONObject().put("request_id", requestId))
+            return JSONObject().put("jsonrpc", "2.0").put("method", "event").put("params", event).toString()
         }
 
         private fun response(id: Int, result: JSONObject) =
