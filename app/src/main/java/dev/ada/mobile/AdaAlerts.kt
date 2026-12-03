@@ -54,8 +54,10 @@ internal class AdaAlerts(context: Context) {
     fun receive(id: String, body: String, priority: AlertPriority) = synchronized(lock) {
         if (!enrollment.acceptsPush() || !rememberDelivery(id)) return
         val callsEnabled = callsEnabled()
-        if (priority == AlertPriority.CALL && callsEnabled && postCall(id, body)) return
-        if (postUpdate(id, body) && priority == AlertPriority.ESCALATE && callsEnabled) {
+        val immediate = priority == AlertPriority.CALL
+        if (immediate && callsEnabled && postCall(id, body)) return
+        val title = if (immediate) "Ada call unavailable" else "Ada"
+        if (postUpdate(id, title, body) && priority == AlertPriority.ESCALATE && callsEnabled) {
             val work = OneTimeWorkRequestBuilder<AlertEscalationWorker>()
                 .setInitialDelay(10, TimeUnit.MINUTES)
                 .setInputData(workDataOf("alert_id" to id))
@@ -91,7 +93,7 @@ internal class AdaAlerts(context: Context) {
         return edit.commit()
     }
 
-    private fun postUpdate(id: String, body: String): Boolean {
+    private fun postUpdate(id: String, title: String, body: String): Boolean {
         createAdaNotificationChannel(app)
         val channel = app.getString(R.string.ada_notification_channel)
         val open = PendingIntent.getActivity(
@@ -103,7 +105,7 @@ internal class AdaAlerts(context: Context) {
         )
         return post(id, UPDATE_ID, channel, NotificationCompat.Builder(app, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Ada")
+            .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)

@@ -100,7 +100,7 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
         (assistant as? AutoCloseable)?.close()
     }
 
-    fun send(onCallDemo: (String) -> Unit = {}) {
+    fun send(onCallDemo: (String) -> Unit) {
         val current = state.value
         val text = current.draft.trim()
         if (text.isEmpty() || current.sending) return

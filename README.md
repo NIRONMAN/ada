@@ -68,6 +68,8 @@ Hermes can send an ordinary notification, ask Ada to call if an update is
 still in the notification tray after ten minutes, or request an immediate call.
 Opening or dismissing the update prevents escalation. Android may delay
 scheduled work under battery restrictions.
+If Ada cannot post an incoming call, it can show a call-unavailable update
+when ordinary notifications are allowed.
 
 Type **call me** or **call me: your message** in Ada for a local demo. Answer
 to hear the message through Android’s offline text-to-speech engine. If a

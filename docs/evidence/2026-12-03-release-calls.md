@@ -42,6 +42,9 @@ flowchart TD
   Android's speech engine reported completion after answering with a fixture
   message. A separate Firebase call woke the Realme to the incoming call
   screen with Ada in the background.
+- A live Ada chat request invoked the deployed Hermes skill. The Realme woke
+  from lock, displayed the incoming call, and reported completing playback of
+  the requested text after answering.
 - Codex used GPT-6 for repository review, edits, Gradle builds, SSH sender
   tests, and USB verification. Exact model variant and reasoning effort were
   unavailable.
