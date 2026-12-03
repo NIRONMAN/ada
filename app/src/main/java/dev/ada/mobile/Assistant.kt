@@ -15,8 +15,11 @@ enum class Role(val wireName: String) {
 data class Message(val role: Role, val text: String)
 
 interface Assistant {
-    suspend fun reply(history: List<Message>): String
+    suspend fun checkConnection()
+    suspend fun reply(history: List<Message>, onAccepted: () -> Unit = {}): String
 }
+
+internal class HermesAuthenticationException : IOException("Hermes rejected the API token")
 
 class HermesAssistant(private val endpoint: URL, private val token: String) : Assistant {
     init {
@@ -25,31 +28,50 @@ class HermesAssistant(private val endpoint: URL, private val token: String) : As
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
 
-    override suspend fun reply(history: List<Message>): String = withContext(Dispatchers.IO) {
+    override suspend fun checkConnection() = withContext(Dispatchers.IO) {
+        val models = URL(endpoint, "../models")
+        val connection = open(models, timeout = 5_000)
+        try {
+            val data = JSONObject(readResponse(connection)).getJSONArray("data")
+            if (data.length() == 0) throw IOException("No models returned")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String = withContext(Dispatchers.IO) {
         val messages = JSONArray().apply {
             history.forEach { message ->
                 put(JSONObject().put("role", message.role.wireName).put("content", message.text))
             }
         }
         val payload = JSONObject().put("model", "hermes-agent").put("messages", messages)
-        val connection = endpoint.openConnection() as HttpsURLConnection
+        val connection = open(endpoint, timeout = 90_000)
         try {
             connection.requestMethod = "POST"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 90_000
             connection.doOutput = true
-            connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            if (status !in 200..299) throw IOException("HTTP $status")
-            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val response = readResponse(connection)
             val content = JSONObject(response).getJSONArray("choices").getJSONObject(0)
                 .getJSONObject("message").opt("content") as? String
             content?.takeIf { it.isNotBlank() } ?: throw IOException("Empty assistant reply")
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun open(url: URL, timeout: Int) = (url.openConnection() as HttpsURLConnection).apply {
+        instanceFollowRedirects = false
+        connectTimeout = minOf(10_000, timeout)
+        readTimeout = timeout
+        setRequestProperty("Authorization", "Bearer $token")
+    }
+
+    private fun readResponse(connection: HttpsURLConnection): String {
+        val status = connection.responseCode
+        if (status == 401 || status == 403) throw HermesAuthenticationException()
+        if (status !in 200..299) throw IOException("HTTP $status")
+        return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 }

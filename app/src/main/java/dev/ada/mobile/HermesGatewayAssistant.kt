@@ -12,7 +12,7 @@ import org.json.JSONObject
 
 internal class HermesRpcRejected : IOException("Hermes rejected the request")
 
-internal class HermesTurnException(message: String) : IOException(message)
+internal class HermesTurnException(message: String, val gatewayResponded: Boolean = true) : IOException(message)
 
 /** A conversation on an authenticated standalone Hermes TUI gateway. */
 internal class HermesGatewayAssistant(
@@ -35,13 +35,24 @@ internal class HermesGatewayAssistant(
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
 
-    override suspend fun reply(history: List<Message>): String {
+    override suspend fun checkConnection() {
+        val probe = Connection()
+        try {
+            withTimeoutOrNull(8_000) { probe.rpc("runtime.describe") }
+                ?: throw IOException("Hermes connection check timed out")
+        } finally {
+            probe.close()
+        }
+    }
+
+    override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String {
+        if (connection?.isClosed == true) close()
         val active = connection ?: Connection().also { connection = it }
         try {
             return withTimeoutOrNull(90_000) {
                 val id = sessionId ?: attach(active)
-                active.prompt(id, history.last().text)
-            } ?: throw HermesTurnException("Hermes did not finish the reply in time.")
+                active.prompt(id, history.last().text, onAccepted)
+            } ?: throw HermesTurnException("Hermes did not finish the reply in time.", gatewayResponded = false)
         } catch (error: Exception) {
             close()
             throw error
@@ -80,6 +91,9 @@ internal class HermesGatewayAssistant(
 
     private inner class Connection : WebSocketListener() {
         private val frames = Channel<String>(capacity = 256)
+        @Volatile
+        var isClosed = false
+            private set
         private var nextId = 0
         private val socket = httpClient.newWebSocket(request, this)
 
@@ -88,15 +102,20 @@ internal class HermesGatewayAssistant(
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            isClosed = true
             frames.close(IOException("Hermes closed the connection"))
             webSocket.close(code, null)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            frames.close(IOException("Hermes WebSocket connection failed"))
+            isClosed = true
+            val error = if (response?.code in setOf(401, 403)) HermesAuthenticationException()
+                else IOException("Hermes WebSocket connection failed")
+            frames.close(error)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            isClosed = true
             frames.close()
         }
 
@@ -108,7 +127,7 @@ internal class HermesGatewayAssistant(
             }
         }
 
-        suspend fun prompt(session: String, text: String): String {
+        suspend fun prompt(session: String, text: String, onAccepted: () -> Unit): String {
             val id = submit("prompt.submit", JSONObject().put("session_id", session).put("text", text))
             var receipt: JSONObject? = null
             var completion: JSONObject? = null
@@ -116,6 +135,7 @@ internal class HermesGatewayAssistant(
                 val frame = receive()
                 if (frame.opt("id") == id) {
                     receipt = result(frame)
+                    onAccepted()
                 }
                 val event = frame.optJSONObject("params")
                 if (frame.optString("method") == "event" &&

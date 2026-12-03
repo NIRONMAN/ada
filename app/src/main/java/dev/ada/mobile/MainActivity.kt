@@ -1,6 +1,9 @@
 package dev.ada.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Bundle
+import android.os.PersistableBundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -9,11 +12,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,19 +36,24 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val chat by viewModels<ChatViewModel> {
@@ -67,6 +77,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = AdaColors, typography = AdaTypography) {
                 AdaScreen(chat) { body -> startActivity(AdaCallActivity.intent(this, body)) }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                chat.checkHermes()
+                while (true) {
+                    delay(30_000)
+                    chat.checkHermes(showProgress = false)
+                }
             }
         }
     }
@@ -96,29 +115,6 @@ private val AdaColors = lightColorScheme(
     outlineVariant = Color(0xFFD9C5D1),
 )
 
-private val AdaTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.Serif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 44.sp,
-        lineHeight = 50.sp,
-        letterSpacing = (-1.5).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.Serif,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Serif,
-        fontSize = 23.sp,
-        lineHeight = 28.sp,
-    ),
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
-    labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
-)
-
 @Composable
 private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
     val state by chat.state.collectAsStateWithLifecycle()
@@ -131,7 +127,7 @@ private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
         topBar = {
             AdaHeader(
                 showSettings = showSettings,
-                configured = state.endpoint != null,
+                connection = state.connection,
                 onNavigate = { showSettings = !showSettings },
             )
         },
@@ -146,10 +142,18 @@ private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
                     modifier = content,
                     sending = state.sending,
                     savedEndpoint = state.endpoint,
+                    connection = state.connection,
+                    onCheck = { chat.checkHermes() },
+                    onRevealToken = chat::savedToken,
                     onForget = chat::forgetHermes,
                     onCallDemo = onCallDemo,
                     onSave = { endpoint, token ->
-                        chat.connectHermes(endpoint, token).also { if (it == null) showSettings = false }
+                        chat.connectHermes(endpoint, token).also {
+                            if (it == null) {
+                                chat.checkHermes()
+                                showSettings = false
+                            }
+                        }
                     },
                 )
             } else {
@@ -160,7 +164,7 @@ private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
 }
 
 @Composable
-private fun AdaHeader(showSettings: Boolean, configured: Boolean, onNavigate: () -> Unit) {
+private fun AdaHeader(showSettings: Boolean, connection: HermesConnectionStatus, onNavigate: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -185,11 +189,7 @@ private fun AdaHeader(showSettings: Boolean, configured: Boolean, onNavigate: ()
                             style = MaterialTheme.typography.titleLarge,
                         )
                         if (!showSettings) {
-                            Text(
-                                if (configured) "Hermes configured" else "Hermes not configured",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            HermesStatusPill(connection)
                         }
                     }
                     if (!showSettings) {
@@ -200,6 +200,33 @@ private fun AdaHeader(showSettings: Boolean, configured: Boolean, onNavigate: ()
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+@Composable
+private fun HermesStatusPill(status: HermesConnectionStatus) {
+    val colors = MaterialTheme.colorScheme
+    val (label, tint, background) = when (status) {
+        HermesConnectionStatus.NOT_CONFIGURED -> Triple("Hermes · Set up", colors.onSurfaceVariant, colors.surfaceVariant)
+        HermesConnectionStatus.UNVERIFIED -> Triple("Hermes · Unverified", colors.onSurfaceVariant, colors.surfaceVariant)
+        HermesConnectionStatus.CHECKING -> Triple("Hermes · Checking", colors.primary, colors.primaryContainer)
+        HermesConnectionStatus.CONNECTED -> Triple("Hermes · Connected", Color(0xFF175B38), Color(0xFFDEF3E6))
+        HermesConnectionStatus.CHECK_FAILED -> Triple("Hermes · Check failed", colors.onErrorContainer, colors.errorContainer)
+        HermesConnectionStatus.TOKEN_REJECTED -> Triple("Hermes · Token rejected", colors.onErrorContainer, colors.errorContainer)
+    }
+    Surface(shape = CircleShape, color = background, contentColor = tint) {
+        Row(
+            Modifier.padding(horizontal = 9.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (status == HermesConnectionStatus.CHECKING) {
+                CircularProgressIndicator(Modifier.size(10.dp), color = tint, strokeWidth = 1.5.dp)
+            } else {
+                Box(Modifier.size(6.dp).background(tint, CircleShape))
+            }
+            Text(label, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -217,8 +244,10 @@ private fun ChatScreen(
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) listState.scrollToItem(state.messages.lastIndex)
+    LaunchedEffect(state.messages.size, state.sending) {
+        if (state.messages.isNotEmpty()) {
+            listState.scrollToItem(if (state.sending) state.messages.size else state.messages.lastIndex)
+        }
     }
 
     Column(modifier) {
@@ -263,6 +292,9 @@ private fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 items(state.messages) { message -> MessageBubble(message) }
+                if (state.sending) item(key = "hermes-reply-progress") {
+                    HermesReplyLoader(state.replyAccepted)
+                }
             }
         }
 
@@ -273,25 +305,49 @@ private fun ChatScreen(
             }
         }
 
-        val status = if (state.sending) "Waiting for Hermes…" else state.error
-        if (status != null) {
+        state.error?.let { error ->
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 shape = MaterialTheme.shapes.medium,
-                color = if (state.error != null) MaterialTheme.colorScheme.errorContainer
-                    else MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.errorContainer,
             ) {
                 Text(
-                    status,
+                    error,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (state.error != null) MaterialTheme.colorScheme.onErrorContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
         ChatComposer(state, chat::editDraft) { chat.send(onCallDemo) }
+    }
+}
+
+@Composable
+private fun HermesReplyLoader(accepted: Boolean) {
+    var takingLonger by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(12_000)
+        takingLonger = true
+    }
+    Surface(
+        modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                when {
+                    takingLonger -> "Still waiting for a Hermes reply…"
+                    accepted -> "Hermes accepted your message"
+                    else -> "Waiting for Hermes…"
+                },
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -401,19 +457,28 @@ private fun HermesSettings(
     modifier: Modifier,
     sending: Boolean,
     savedEndpoint: String?,
+    connection: HermesConnectionStatus,
+    onCheck: () -> Unit,
+    onRevealToken: () -> String?,
     onForget: () -> String?,
     onCallDemo: (String) -> Unit,
     onSave: (String, String) -> String?,
 ) {
     var endpoint by remember(savedEndpoint) { mutableStateOf(savedEndpoint.orEmpty()) }
     var token by remember(savedEndpoint) { mutableStateOf("") }
+    var replacingToken by remember(savedEndpoint) { mutableStateOf(false) }
+    var revealedToken by remember(savedEndpoint) { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val usesSavedEndpoint = savedEndpoint != null && endpoint.trim() == savedEndpoint
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { revealedToken = null }
+    revealedToken?.let { SavedTokenDialog(it) { revealedToken = null } }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         SettingsCard("Hermes connection") {
+            HermesStatusPill(connection)
             Text(
                 "Ada saves your connection securely on this device.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -429,19 +494,36 @@ private fun HermesSettings(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 singleLine = true,
             )
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it; error = null },
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                label = { Text("API token") },
-                supportingText = if (savedEndpoint != null && endpoint.trim() == savedEndpoint) {
-                    { Text("Leave blank to keep the saved token.") }
-                } else null,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                singleLine = true,
-            )
+            if (usesSavedEndpoint && !replacingToken) {
+                Text("API token saved", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = { revealedToken = onRevealToken() }, modifier = Modifier.weight(1f)) {
+                        Text("Show token")
+                    }
+                    TextButton(onClick = { replacingToken = true }, enabled = !sending, modifier = Modifier.weight(1f)) {
+                        Text("Replace token")
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it; error = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    label = { Text(if (usesSavedEndpoint) "New API token" else "API token") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                )
+                if (replacingToken && usesSavedEndpoint) {
+                    TextButton(onClick = { token = ""; replacingToken = false; error = null }) {
+                        Text("Keep saved token")
+                    }
+                }
+            }
             error?.let {
                 Text(
                     it,
@@ -451,13 +533,22 @@ private fun HermesSettings(
             }
             if (sending) Text("Wait for the current reply before changing the connection.")
             Button(
-                onClick = { error = onSave(endpoint, token) },
-                enabled = !sending,
+                onClick = { error = onSave(endpoint, if (usesSavedEndpoint && !replacingToken) "" else token) },
+                enabled = !sending && (!replacingToken || token.isNotBlank()),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text("Save connection")
             }
             if (savedEndpoint != null) {
+                if (usesSavedEndpoint && !replacingToken) {
+                    OutlinedButton(
+                        onClick = onCheck,
+                        enabled = !sending && connection != HermesConnectionStatus.CHECKING,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Check connection")
+                    }
+                }
                 OutlinedButton(
                     onClick = { error = onForget() },
                     enabled = !sending,
@@ -472,4 +563,28 @@ private fun HermesSettings(
             CallSettings(onCallDemo)
         }
     }
+}
+
+@Composable
+private fun SavedTokenDialog(token: String, onDismiss: () -> Unit) {
+    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text("Saved API token") },
+        text = {
+            Text(token, Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()))
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val clip = ClipData.newPlainText("Hermes API token", token)
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                clipboard.setPrimaryClip(clip)
+                onDismiss()
+            }) { Text("Copy token") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Hide") } },
+    )
 }

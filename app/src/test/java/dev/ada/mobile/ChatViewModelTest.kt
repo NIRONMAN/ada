@@ -34,7 +34,11 @@ class ChatViewModelTest {
 
         val restored = ChatViewModel(store)
         assertEquals(endpoint, restored.state.value.endpoint)
+        assertEquals(HermesConnectionStatus.UNVERIFIED, restored.state.value.connection)
+        assertEquals("test-key", restored.savedToken())
         assertNull(restored.forgetHermes())
+        assertNull(restored.savedToken())
+        assertEquals(HermesConnectionStatus.NOT_CONFIGURED, restored.state.value.connection)
         assertNull(ChatViewModel(store).state.value.endpoint)
     }
 

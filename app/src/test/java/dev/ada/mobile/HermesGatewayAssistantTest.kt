@@ -58,9 +58,41 @@ class HermesGatewayAssistantTest {
         }
     }
 
+    @Test
+    fun verifiesTheGatewayWithoutCreatingAChatSession() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add) { assistant, server ->
+            runBlocking { assistant.checkConnection() }
+            assertEquals(listOf("runtime.describe"), methods)
+            assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun distinguishesARejectedTokenFromAnUnavailableGateway() {
+        withGateway(billingError = false, rejectedToken = true) { assistant, _ ->
+            assertThrows(HermesAuthenticationException::class.java) {
+                runBlocking { assistant.checkConnection() }
+            }
+        }
+    }
+
+    @Test
+    fun reportsAdmissionEvenWhenTheTurnLaterFails() {
+        withGateway(billingError = true) { assistant, _ ->
+            var acceptedCount = 0
+            assertThrows(HermesTurnException::class.java) {
+                runBlocking { assistant.reply(listOf(Message(Role.USER, "hello"))) { acceptedCount++ } }
+            }
+            assertEquals(1, acceptedCount)
+        }
+    }
+
     private fun withGateway(
         billingError: Boolean,
         onNotificationRequest: (String) -> Unit = {},
+        onMethod: (String) -> Unit = {},
+        rejectedToken: Boolean = false,
         test: (HermesGatewayAssistant, MockWebServer) -> Unit,
     ) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
@@ -70,18 +102,25 @@ class HermesGatewayAssistantTest {
 
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
-            server.enqueue(MockResponse().withWebSocketUpgrade(TestGateway(billingError)))
+            server.enqueue(if (rejectedToken) MockResponse().setResponseCode(401)
+                else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod)))
             HermesGatewayAssistant(server.url("/").toString(), "test-token", client, onNotificationRequest).use { assistant ->
                 test(assistant, server)
             }
         }
     }
 
-    private class TestGateway(private val billingError: Boolean) : WebSocketListener() {
+    private class TestGateway(
+        private val billingError: Boolean,
+        private val onMethod: (String) -> Unit,
+    ) : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             val request = JSONObject(text)
             val id = request.getInt("id")
-            when (request.getString("method")) {
+            val method = request.getString("method")
+            onMethod(method)
+            when (method) {
+                "runtime.describe" -> webSocket.send(response(id, JSONObject()))
                 "session.create" -> {
                     webSocket.send(response(id, JSONObject().put("session_id", "test-session")))
                 }

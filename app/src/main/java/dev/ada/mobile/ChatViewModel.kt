@@ -5,21 +5,29 @@ import androidx.lifecycle.viewModelScope
 import java.net.MalformedURLException
 import java.net.URL
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+enum class HermesConnectionStatus {
+    NOT_CONFIGURED, UNVERIFIED, CHECKING, CONNECTED, CHECK_FAILED, TOKEN_REJECTED,
+}
+
 data class ChatState(
     val endpoint: String? = null,
+    val connection: HermesConnectionStatus = HermesConnectionStatus.NOT_CONFIGURED,
     val messages: List<Message> = emptyList(),
     val draft: String = "",
     val sending: Boolean = false,
+    val replyAccepted: Boolean = false,
     val error: String? = null,
     val notificationRequest: String? = null,
 )
 
 internal class ChatViewModel(private val store: HermesCredentialStore) : ViewModel() {
     private var assistant: Assistant? = null
+    private var connectionCheck: Job? = null
     private val handledNotificationRequests = mutableSetOf<String>()
     private var credentials: HermesCredentials? = null
     private val mutableState = MutableStateFlow(ChatState())
@@ -36,6 +44,27 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
     fun editDraft(text: String) {
         if (state.value.sending) return
         mutableState.value = mutableState.value.copy(draft = text)
+    }
+
+    fun savedToken(): String? = credentials?.token
+
+    fun checkHermes(showProgress: Boolean = true) {
+        val active = assistant ?: return
+        if (state.value.sending || connectionCheck?.isActive == true) return
+        if (showProgress || state.value.connection == HermesConnectionStatus.UNVERIFIED) {
+            mutableState.value = state.value.copy(connection = HermesConnectionStatus.CHECKING)
+        }
+        connectionCheck = viewModelScope.launch {
+            val status = try {
+                active.checkConnection()
+                HermesConnectionStatus.CONNECTED
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failure.connectionStatus()
+            }
+            mutableState.value = state.value.copy(connection = status)
+        }
     }
 
     fun connectHermes(address: String, token: String): String? {
@@ -89,11 +118,17 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
     }
 
     private fun applyConnection(updated: HermesCredentials?, connection: Assistant?) {
+        connectionCheck?.cancel()
+        connectionCheck = null
         (assistant as? AutoCloseable)?.close()
         handledNotificationRequests.clear()
         credentials = updated
         assistant = connection
-        mutableState.value = ChatState(endpoint = updated?.endpoint, draft = state.value.draft)
+        mutableState.value = ChatState(
+            endpoint = updated?.endpoint,
+            connection = if (updated == null) HermesConnectionStatus.NOT_CONFIGURED else HermesConnectionStatus.UNVERIFIED,
+            draft = state.value.draft,
+        )
     }
 
     override fun onCleared() {
@@ -116,13 +151,19 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
             mutableState.value = current.copy(error = "Connect Hermes in Settings to send a message.")
             return
         }
+        connectionCheck?.cancel()
+        connectionCheck = null
         mutableState.value = current.copy(messages = history, draft = "", sending = true, error = null)
         viewModelScope.launch {
             try {
-                val reply = activeAssistant.reply(history)
+                val reply = activeAssistant.reply(history) {
+                    mutableState.value = state.value.copy(replyAccepted = true, connection = HermesConnectionStatus.CONNECTED)
+                }
                 mutableState.value = state.value.copy(
                     messages = history + Message(Role.ASSISTANT, reply),
                     sending = false,
+                    replyAccepted = false,
+                    connection = HermesConnectionStatus.CONNECTED,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -131,13 +172,24 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
                     messages = current.messages,
                     draft = current.draft,
                     sending = false,
-                    error = if (failure is HermesTurnException) failure.message else
-                        "No reply received. Check your connection settings before sending again.",
+                    replyAccepted = false,
+                    connection = if (failure is HermesTurnException && failure.gatewayResponded) {
+                        HermesConnectionStatus.CONNECTED
+                    } else failure.connectionStatus(),
+                    error = when (failure) {
+                        is HermesTurnException -> failure.message
+                        is HermesAuthenticationException -> "Hermes rejected the API token. Update it in Settings."
+                        else -> "No reply received. Check your connection settings before sending again."
+                    },
                 )
             }
         }
     }
 }
+
+private fun Exception.connectionStatus() = if (this is HermesAuthenticationException) {
+    HermesConnectionStatus.TOKEN_REJECTED
+} else HermesConnectionStatus.CHECK_FAILED
 
 internal const val CALL_DEMO_MESSAGE = "Hi, this is Ada. Your call demo is working."
 
