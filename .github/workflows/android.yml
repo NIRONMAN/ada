@@ -26,16 +26,45 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Test, lint, and build APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - name: Verify APK signature
+      - name: Configure Firebase for the published APK
+        if: github.event_name == 'push'
+        env:
+          ADA_FIREBASE_CONFIG: ${{ secrets.ADA_FIREBASE_CONFIG }}
         run: |
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          if [[ -z "$ADA_FIREBASE_CONFIG" ]]; then
+            echo "::error::Set ADA_FIREBASE_CONFIG to the Firebase Android google-services.json."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$ADA_FIREBASE_CONFIG" > app/google-services.json
+      - name: Test, lint, and build debug APK
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Build release APK
+        if: github.event_name == 'push'
+        run: ./gradlew --no-daemon :app:lintRelease :app:assembleRelease
+      - name: Sign and verify release APK
+        if: github.event_name == 'push'
+        env:
+          ADA_RELEASE_KEYSTORE: ${{ secrets.ADA_RELEASE_KEYSTORE }}
+          ADA_RELEASE_PASSWORD: ${{ secrets.ADA_RELEASE_PASSWORD }}
+        run: |
+          if [[ -z "$ADA_RELEASE_KEYSTORE" || -z "$ADA_RELEASE_PASSWORD" ]]; then
+            echo "::error::Configure the Ada release signing key and password."
+            exit 1
+          fi
+          umask 077
+          keystore="$(mktemp)"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ADA_RELEASE_KEYSTORE" | base64 --decode > "$keystore"
+          build_tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$build_tools/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "${RUNNER_TEMP}/Ada-aligned.apk"
+          "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias ada --ks-pass env:ADA_RELEASE_PASSWORD --out app/build/outputs/apk/release/Ada.apk "${RUNNER_TEMP}/Ada-aligned.apk"
+          "$build_tools/apksigner" verify app/build/outputs/apk/release/Ada.apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push'
         with:
           name: ada-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/Ada.apk
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -51,7 +80,7 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: ada-apk
-      - name: Publish latest APK and remove older releases
+      - name: Publish latest APK
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -68,10 +97,9 @@ jobs:
           fi
 
           tag="ada-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mv app-debug.apk Ada.apk
           gh release create "$tag" Ada.apk --draft --target "$GITHUB_SHA" \
             --title 'Ada Android APK' \
-            --notes "Debug APK for commit $GITHUB_SHA. Android 8.0 or newer."
+            --notes "Signed Ada release APK for commit $GITHUB_SHA. Android 8.0 or newer. Updating from an older debug APK requires reinstalling Ada."
 
           if ! is_current_main; then
             echo 'A newer commit arrived during upload. Skipping publication.'
@@ -80,9 +108,3 @@ jobs:
           fi
 
           gh release edit "$tag" --draft=false --latest
-          older_releases=$(gh api "repos/$GH_REPO/releases" --paginate \
-            --jq ".[] | select(.tag_name != \"$tag\") | .id")
-          while IFS= read -r release_id; do
-            [[ -n "$release_id" ]] || continue
-            gh api --method DELETE "repos/$GH_REPO/releases/$release_id"
-          done <<< "$older_releases"

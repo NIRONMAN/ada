@@ -14,9 +14,9 @@ Ada has a native text chat. Hermes text chat is configurable in the app. The fir
 
 ## Download the APK
 
-Download `Ada.apk` from [the latest GitHub release](https://github.com/NIRONMAN/ada/releases/latest). The APK is a debug build for Android 8.0 or newer. The signing key can change between builds, so Android may require uninstalling the previous build before installing an update. Uninstalling removes Ada’s saved settings.
+Download `Ada.apk` from [the latest GitHub release](https://github.com/NIRONMAN/ada/releases/latest). The signed release supports Android 8.0 or newer and includes Firebase configuration. Switching from an earlier debug APK requires a fresh install and removes Ada’s saved settings. Updates signed with the same release key install in place.
 
-GitHub Actions builds and checks pull requests targeting `main` and pushes to `main`. Only a successful build of the current `main` commit can publish. Each new run for `main` or for the same pull request cancels its superseded run. The release job removes all older GitHub release entries and their assets, including manually created releases. Git tags are retained.
+GitHub Actions checks pull requests and publishes the signed APK when the current `main` commit passes. Publishing uses the Actions secrets `ADA_FIREBASE_CONFIG` (the Android `google-services.json`), `ADA_RELEASE_KEYSTORE` (base64 PKCS#12 with alias `ada`), and `ADA_RELEASE_PASSWORD`. Keep a private backup of the signing key and password for future updates.
 
 ## Run the chat foundation
 
@@ -61,6 +61,23 @@ syncs changes automatically. Use **Disable notifications** to remove the
 registration before changing or forgetting the connected Hermes server.
 [FCM registration guidance](https://firebase.google.com/docs/cloud-messaging/manage-tokens)
 
+### Ada calls
+
+In Ada Settings, enable notifications and choose **Allow incoming calls**.
+Hermes can send an ordinary notification, ask Ada to call if an update is
+still in the notification tray after ten minutes, or request an immediate call.
+Opening or dismissing the update prevents escalation. Android may delay
+scheduled work under battery restrictions.
+
+Type **call me** or **call me: your message** in Ada for a local demo. Answer
+to hear the message through Android’s offline text-to-speech engine. If a
+voice is unavailable, Ada shows the message and the playback status.
+Incoming calls can open over the lock screen when Android allows full-screen
+alerts. When the phone is in use, open the incoming call notification to answer.
+The **Ada calls** section links to Android’s full-screen alert setting when
+required.
+[Android full-screen notifications](https://developer.android.com/develop/ui/compose/notifications/create-notification#urgent-message)
+
 ### Hermes Agent on Edith
 
 The sender, Hermes plugin and skill are under [server/ada-notifications](server/ada-notifications).
@@ -85,5 +102,8 @@ the sender only until the first automated enrollment.
 
 Run `ssh edith '~/.local/bin/ada-notify --validate-only'` to check the
 configuration without delivering a message. Then ask Hermes Agent to send a
-notification to your Ada phone. The skill sends a generic update and reports
-Firebase acceptance. Check the alert with Ada open and in the background.
+notification to your Ada phone, to follow an update with a call if it stays
+unopened, or to call you immediately. The sender supports `--priority
+notification`, `--priority escalate`, and `--priority call`. The optional
+`--message-stdin` flag reads the specific message the user wants delivered.
+The sender reports Firebase acceptance. Check the alert on the phone.
