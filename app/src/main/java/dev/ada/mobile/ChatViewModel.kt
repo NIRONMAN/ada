@@ -100,12 +100,22 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
         (assistant as? AutoCloseable)?.close()
     }
 
-    fun send() {
-        val activeAssistant = assistant ?: return
+    fun send(onCallDemo: (String) -> Unit = {}) {
         val current = state.value
         val text = current.draft.trim()
         if (text.isEmpty() || current.sending) return
         val history = current.messages + Message(Role.USER, text)
+        val demo = parseCallDemo(text)
+        if (demo != null) {
+            mutableState.value = current.copy(messages = history, draft = "", error = null)
+            onCallDemo(demo)
+            return
+        }
+        val activeAssistant = assistant
+        if (activeAssistant == null) {
+            mutableState.value = current.copy(error = "Connect Hermes in Settings to send a message.")
+            return
+        }
         mutableState.value = current.copy(messages = history, draft = "", sending = true, error = null)
         viewModelScope.launch {
             try {
@@ -127,4 +137,12 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
             }
         }
     }
+}
+
+internal const val CALL_DEMO_MESSAGE = "Hi, this is Ada. Your call demo is working."
+
+internal fun parseCallDemo(text: String): String? {
+    val command = text.substringBefore(':').trim().trimEnd('.', '!', '?')
+    if (!command.equals("call me", ignoreCase = true)) return null
+    return text.substringAfter(':', "").trim().take(500).ifEmpty { CALL_DEMO_MESSAGE }
 }

@@ -1,13 +1,18 @@
 ---
 name: ada-notifications
-description: Send a generic notification to the Android phone enrolled in Ada on Edith when the user requests a push notification.
+description: Send a notification or an Ada call to the Android phone enrolled on Edith at the user's requested priority.
 ---
 
-When the user explicitly asks you to send a notification to their Ada phone, run
-`~/.local/bin/ada-notify` on Edith. The sender uses the operator's enrolled phone
-and sends a generic update. Keep the user's conversation and secrets out of the
-notification.
+When the user explicitly asks for an Ada notification, run
+`~/.local/bin/ada-notify` on Edith. Use `--priority escalate` when the user asks
+for a follow-up call if the notification stays unopened for ten minutes. Use
+`--priority call` when the user asks Ada to call now. Ada needs incoming calls
+enabled on the enrolled phone.
 
-If Firebase accepts the request, report acceptance. Only the user can confirm
-that the phone displayed it. If the command fails, report its error. Never read
-or print the sender credential or registration token.
+The sender defaults to a generic update. Use `--message-stdin` only for the
+specific text the user explicitly asked Ada to deliver or say aloud. Keep
+unrelated conversation and secrets out of the alert.
+
+If Firebase accepts the request, report acceptance. Delivery, ringing and
+playback happen on the phone. If the command fails, report its error. Keep the
+sender credential and registration token private.

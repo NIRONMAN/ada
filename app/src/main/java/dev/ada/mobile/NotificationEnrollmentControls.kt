@@ -69,3 +69,27 @@ internal fun NotificationEnrollmentControls() {
         }) { Text(if (openSettings) "Open Android notification settings" else "Enable notifications") }
     }
 }
+
+@Composable
+internal fun CallSettings(onCallDemo: (String) -> Unit) {
+    val context = LocalContext.current
+    val alerts = remember(context) { AdaAlerts(context) }
+    var enabled by remember { mutableStateOf(alerts.callsEnabled()) }
+    var fullScreen by remember { mutableStateOf(alerts.fullScreenAllowed()) }
+    val fullScreenSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        fullScreen = alerts.fullScreenAllowed()
+    }
+    Text("Let Hermes ring this phone for urgent alerts or for updates you leave unopened for ten minutes.")
+    OutlinedButton(onClick = {
+        alerts.setCallsEnabled(!enabled)
+        enabled = alerts.callsEnabled()
+    }) { Text(if (enabled) "Turn off incoming calls" else "Allow incoming calls") }
+    if (enabled && !fullScreen && Build.VERSION.SDK_INT >= 34) {
+        Text("Allow full-screen alerts to show incoming calls over the lock screen.")
+        OutlinedButton(onClick = {
+            fullScreenSettings.launch(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                .setData(android.net.Uri.parse("package:${context.packageName}")))
+        }) { Text("Open full-screen alert settings") }
+    }
+    OutlinedButton(onClick = { onCallDemo(CALL_DEMO_MESSAGE) }) { Text("Try an Ada call") }
+}
