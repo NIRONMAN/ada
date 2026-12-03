@@ -47,8 +47,14 @@ internal class NotificationEnrollment(context: Context) {
 
     fun disable() {
         change("disable")
+        AdaAlerts(app).cancelCalls()
         if (available(app)) FirebaseMessaging.getInstance().isAutoInitEnabled = false
     }
+
+    fun acceptsPush(): Boolean =
+        allowed() &&
+            preferences.getString("operation", null) in listOf("enable", "refresh") &&
+            connection()?.identity() == preferences.getString("connection", null)
 
     fun reconcile() {
         if (!allowed() && preferences.getString("operation", null) in listOf("enable", "refresh")) {

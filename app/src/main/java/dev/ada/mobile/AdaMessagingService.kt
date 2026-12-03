@@ -26,6 +26,13 @@ class AdaMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        if (message.data["type"] == "ada_alert") {
+            val id = AdaAlerts.messageId(message.data["id"]) ?: return
+            val body = message.data["body"]?.trim()?.takeIf { it.isNotEmpty() && it.length <= 500 } ?: return
+            val priority = AlertPriority.fromWire(message.data["priority"]) ?: return
+            AdaAlerts(this).receive(id, body, priority)
+            return
+        }
         val notification = message.notification ?: return
         val body = notification.body?.takeIf { it.isNotBlank() } ?: return
         val manager = getSystemService(NotificationManager::class.java)

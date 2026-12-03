@@ -7,6 +7,27 @@ import org.junit.Test
 
 class ChatViewModelTest {
     @Test
+    fun callDemoWorksLocallyAndKeepsTheRequestedMessage() {
+        val chat = ChatViewModel(MemoryStore())
+        chat.editDraft("Call me: The demo starts now.")
+        var spokenMessage: String? = null
+
+        chat.send { spokenMessage = it }
+
+        assertEquals("The demo starts now.", spokenMessage)
+        assertEquals("", chat.state.value.draft)
+        assertEquals(listOf(Message(Role.USER, "Call me: The demo starts now.")), chat.state.value.messages)
+        assertNull(chat.state.value.error)
+    }
+
+    @Test
+    fun callDemoDoesNotInterceptUnrelatedPrompts() {
+        assertEquals(CALL_DEMO_MESSAGE, parseCallDemo("CALL ME!"))
+        assertNull(parseCallDemo("What happens if I say call me?"))
+        assertNull(parseCallDemo("call me tomorrow"))
+    }
+
+    @Test
     fun restoredConnectionCanBeForgotten() {
         val store = MemoryStore()
         assertNull(ChatViewModel(store).connectHermes(endpoint, "test-key"))

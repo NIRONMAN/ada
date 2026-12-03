@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme(colorScheme = AdaColors, typography = AdaTypography) {
-                AdaScreen(chat)
+                AdaScreen(chat) { body -> startActivity(AdaCallActivity.intent(this, body)) }
             }
         }
     }
@@ -120,7 +120,7 @@ private val AdaTypography = Typography(
 )
 
 @Composable
-private fun AdaScreen(chat: ChatViewModel) {
+private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
     val state by chat.state.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showSettings) { showSettings = false }
@@ -147,12 +147,13 @@ private fun AdaScreen(chat: ChatViewModel) {
                     sending = state.sending,
                     savedEndpoint = state.endpoint,
                     onForget = chat::forgetHermes,
+                    onCallDemo = onCallDemo,
                     onSave = { endpoint, token ->
                         chat.connectHermes(endpoint, token).also { if (it == null) showSettings = false }
                     },
                 )
             } else {
-                ChatScreen(chat, state, content) { showSettings = true }
+                ChatScreen(chat, state, content, onCallDemo) { showSettings = true }
             }
         }
     }
@@ -211,7 +212,10 @@ private fun AdaMark(size: Dp) {
 }
 
 @Composable
-private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier, onSettings: () -> Unit) {
+private fun ChatScreen(
+    chat: ChatViewModel, state: ChatState, modifier: Modifier,
+    onCallDemo: (String) -> Unit, onSettings: () -> Unit,
+) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) listState.scrollToItem(state.messages.lastIndex)
@@ -287,13 +291,13 @@ private fun ChatScreen(chat: ChatViewModel, state: ChatState, modifier: Modifier
                 )
             }
         }
-        ChatComposer(state, chat::editDraft, chat::send)
+        ChatComposer(state, chat::editDraft) { chat.send(onCallDemo) }
     }
 }
 
 @Composable
 private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () -> Unit) {
-    val enabled = state.endpoint != null && !state.sending
+    val enabled = !state.sending
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -312,7 +316,7 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
                 value = state.draft,
                 onValueChange = onEdit,
                 modifier = Modifier.weight(1f).semantics { contentDescription = "Message" },
-                placeholder = { Text(if (state.endpoint == null) "Connect to chat" else "Message Hermes") },
+                placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Message Hermes") },
                 enabled = enabled,
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -398,6 +402,7 @@ private fun HermesSettings(
     sending: Boolean,
     savedEndpoint: String?,
     onForget: () -> String?,
+    onCallDemo: (String) -> Unit,
     onSave: (String, String) -> String?,
 ) {
     var endpoint by remember(savedEndpoint) { mutableStateOf(savedEndpoint.orEmpty()) }
@@ -463,5 +468,8 @@ private fun HermesSettings(
             }
         }
         SettingsCard("Notifications") { NotificationEnrollmentControls() }
+        SettingsCard("Ada calls") {
+            CallSettings(onCallDemo)
+        }
     }
 }

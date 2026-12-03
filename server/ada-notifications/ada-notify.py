@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Send a generic notification to the phone enrolled by the Edith operator."""
+"""Send an Ada alert to the enrolled Android phone."""
 
 import argparse
 import sqlite3
+import sys
+from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import firebase_admin
 from firebase_admin import credentials, exceptions, messaging
@@ -15,7 +18,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate-only", action="store_true",
                         help="Ask FCM to validate the message without delivering it")
+    parser.add_argument("--priority", choices=("notification", "escalate", "call"), default="notification",
+                        help="Send an update, call if unopened after ten minutes, or call immediately")
+    parser.add_argument("--message-stdin", action="store_true",
+                        help="Use a user-approved message from standard input")
     options = parser.parse_args()
+    body = sys.stdin.read(501).strip() if options.message_stdin else "You have an update from Hermes Agent."
+    if not body or len(body.encode("utf-16-le")) > 1000:
+        parser.error("Enter a message between 1 and 500 characters.")
 
     config = Path.home() / ".config" / "ada-push"
     try:
@@ -23,22 +33,22 @@ def main():
         if not token or any(character.isspace() for character in token):
             parser.exit(1, "Enable notifications in Ada first.\n")
         firebase_admin.initialize_app(credentials.Certificate(str(config / "service-account.json")))
-        messaging.send(
-            messaging.Message(
+        if options.priority == "notification":
+            message = messaging.Message(
                 token=token,
-                notification=messaging.Notification(
-                    title="Ada",
-                    body="You have an update from Hermes Agent.",
-                ),
+                notification=messaging.Notification(title="Ada", body=body),
                 android=messaging.AndroidConfig(
-                    notification=messaging.AndroidNotification(
-                        channel_id="ada_updates",
-                        visibility="private",
-                    ),
+                    ttl=timedelta(hours=1),
+                    notification=messaging.AndroidNotification(channel_id="ada_updates", visibility="private"),
                 ),
-            ),
-            dry_run=options.validate_only,
-        )
+            )
+        else:
+            message = messaging.Message(
+                token=token,
+                data={"type": "ada_alert", "id": str(uuid4()), "body": body, "priority": options.priority},
+                android=messaging.AndroidConfig(priority="high", ttl=timedelta(minutes=5)),
+            )
+        messaging.send(message, dry_run=options.validate_only)
     except FileNotFoundError:
         parser.exit(1, "Ada push setup is incomplete. Edith needs a registration token and Firebase sender credential.\n")
     except messaging.UnregisteredError:
@@ -50,7 +60,7 @@ def main():
     except (OSError, ValueError, sqlite3.Error):
         parser.exit(1, "Could not use the local Ada push configuration. Check file access and the credential format.\n")
 
-    print("Firebase validated the request." if options.validate_only else "Firebase accepted the notification request.")
+    print("Firebase validated the request." if options.validate_only else "Firebase accepted the Ada alert request.")
 
 
 if __name__ == "__main__":
