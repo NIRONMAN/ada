@@ -29,7 +29,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Open the **Settings** gear in the top-right corner. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
 
-Ada encrypts the gateway URL and token on the device using Android Keystore and restores the connection on launch. Use **Forget connection** in Settings to remove them. Displayed chat history stays in memory. With the TUI gateway, Ada sends each new message to the same Hermes session, where Hermes can store the conversation. With chat completions, Ada sends the current conversation with each request. Changing connection credentials starts a new conversation.
+Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The Hermes pill reflects the latest gateway check or chat request. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
+
+Displayed chat history stays in memory. With the TUI gateway, Ada sends each new message to the same Hermes session, where Hermes can store the conversation. With chat completions, Ada sends the current conversation with each request. Changing connection credentials starts a new conversation.
 
 ## Milestones
 
@@ -72,8 +74,9 @@ If Ada cannot post an incoming call, it can show a call-unavailable update
 when ordinary notifications are allowed.
 
 Type **call me** or **call me: your message** in Ada for a local demo. Answer
-to hear the message through Android’s offline text-to-speech engine. If a
-voice is unavailable, Ada shows the message and the playback status.
+to hear the message through the earpiece using Android’s offline text-to-speech
+engine. Tap **Speaker** to switch output, **Show message** to read the text, or
+**End call** to close the call.
 Incoming calls can open over the lock screen when Android allows full-screen
 alerts. When the phone is in use, open the incoming call notification to answer.
 The **Ada calls** section links to Android’s full-screen alert setting when
