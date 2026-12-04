@@ -49,11 +49,28 @@ internal class HermesGatewayAssistant(
         }
     }
 
-    override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String = conversation.withLock {
+    override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String =
+        turn(history, { storedSessionId }, { storedSessionId = it }, onAccepted)
+
+    suspend fun replyInSession(
+        history: List<Message>,
+        savedId: String?,
+        onSession: (String) -> Unit,
+        onAccepted: () -> Unit,
+    ): String = turn(history, { savedId }, onSession, onAccepted)
+
+    private suspend fun turn(
+        history: List<Message>,
+        savedId: () -> String?,
+        onSession: (String) -> Unit,
+        onAccepted: () -> Unit,
+    ): String = conversation.withLock {
         val active = activeConnection()
         try {
             withTimeoutOrNull(90_000) {
-                val id = active.sessionId ?: attach(active)
+                val stored = savedId()
+                val id = active.sessionId?.takeIf { stored != null && active.storedId == stored }
+                    ?: attach(active, stored, onSession)
                 active.prompt(id, history.last().text, onAccepted)
             } ?: throw HermesTurnException("The reply timed out.", gatewayResponded = false)
         } catch (error: Exception) {
@@ -78,16 +95,23 @@ internal class HermesGatewayAssistant(
         }
     }
 
-    private suspend fun attach(active: Connection): String {
-        val stored = storedSessionId
-        val result = if (stored == null) {
-            active.rpc("session.create")
-        } else {
-            active.rpc("session.resume", JSONObject().put("session_id", stored).put("omit_messages", true))
+    private suspend fun attach(active: Connection, stored: String?, onSession: (String) -> Unit): String {
+        val result = try {
+            if (stored == null) {
+                active.rpc("session.create")
+            } else {
+                active.rpc("session.resume", JSONObject().put("session_id", stored).put("omit_messages", true))
+            }
+        } catch (error: HermesRpcRejected) {
+            if (stored == null) throw error
+            throw HermesTurnException("Hermes could not reopen this chat. Its history is still available in Ada.")
         }
-        storedSessionId = result.nonEmptyString("stored_session_id")
+        val saved = result.nonEmptyString("stored_session_id")
             ?: result.nonEmptyString("session_key")
             ?: stored
+            ?: throw HermesTurnException("Hermes did not return a session ID for saving this chat.")
+        if (saved != stored) onSession(saved)
+        active.storedId = saved
         return result.getString("session_id").also { active.sessionId = it }
     }
 
@@ -102,6 +126,7 @@ internal class HermesGatewayAssistant(
         var isClosed = false
             private set
         var sessionId: String? = null
+        var storedId: String? = null
         private var nextId = 0
         private val socket = httpClient.newWebSocket(request, this)
 

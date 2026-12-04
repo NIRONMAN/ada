@@ -2,6 +2,7 @@ package dev.ada.mobile
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -14,6 +15,7 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -85,6 +87,54 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
+    fun switchesBetweenSavedSessionsWithoutCreatingAReplacement() {
+        val promptSessions = mutableListOf<String>()
+        withGateway(billingError = false, onPrompt = { promptSessions.add(it) }) { assistant, server ->
+            runBlocking {
+                var first: String? = null
+                var second: String? = null
+                assistant.replyInSession(listOf(Message(Role.USER, "first")), null, { first = it }) {}
+                assistant.replyInSession(listOf(Message(Role.USER, "second")), null, { second = it }) {}
+                assertNotEquals(checkNotNull(first), checkNotNull(second))
+                assistant.replyInSession(listOf(Message(Role.USER, "follow up")), first, { error("Replaced saved session") }) {}
+            }
+            assertEquals(listOf("live-1", "live-2", "resumed-1"), promptSessions)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun rejectedResumeDoesNotSendThePromptOrCreateADifferentConversation() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add) { assistant, _ ->
+            assertThrows(HermesTurnException::class.java) {
+                runBlocking {
+                    assistant.replyInSession(listOf(Message(Role.USER, "private follow up")), "unknown", {}) {}
+                }
+            }
+            assertEquals(listOf("session.resume"), methods)
+        }
+    }
+
+    @Test
+    fun persistsTheNewSessionIdBeforeSubmittingTheFirstPrompt() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add) { assistant, _ ->
+            assertThrows(IOException::class.java) {
+                runBlocking {
+                    assistant.replyInSession(
+                        listOf(Message(Role.USER, "first prompt")),
+                        savedId = null,
+                        onSession = { throw IOException("Fixture storage failure") },
+                        onAccepted = { error("Prompt should be unsent") },
+                    )
+                }
+            }
+            assertEquals(listOf("session.create"), methods)
+        }
+    }
+
+    @Test
     fun reportsBillingFailureInsteadOfDisplayingItAsAnAssistantReply() {
         withGateway(billingError = true, upgrades = 2) { assistant, server ->
             val failure = assertThrows(HermesTurnException::class.java) {
@@ -149,6 +199,7 @@ class HermesGatewayAssistantTest {
         billingError: Boolean,
         onNotificationRequest: (String) -> Unit = {},
         onMethod: (String) -> Unit = {},
+        onPrompt: (String) -> Unit = {},
         rejectedToken: Boolean = false,
         upgradeDelaySeconds: Long = 0,
         upgrades: Int = 1,
@@ -161,9 +212,10 @@ class HermesGatewayAssistantTest {
 
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
+            val nextSession = AtomicInteger()
             repeat(upgrades) {
                 val response = if (rejectedToken) MockResponse().setResponseCode(401)
-                    else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod))
+                    else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod, onPrompt, nextSession))
                 server.enqueue(response.setHeadersDelay(upgradeDelaySeconds, SECONDS))
             }
             HermesGatewayAssistant(server.url("/").toString(), "test-token", client, onNotificationRequest).use { assistant ->
@@ -175,6 +227,8 @@ class HermesGatewayAssistantTest {
     private class TestGateway(
         private val billingError: Boolean,
         private val onMethod: (String) -> Unit,
+        private val onPrompt: (String) -> Unit,
+        private val nextSession: AtomicInteger,
     ) : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             val request = JSONObject(text)
@@ -184,14 +238,18 @@ class HermesGatewayAssistantTest {
             when (method) {
                 "runtime.describe" -> webSocket.send(response(id, JSONObject()))
                 "session.create" -> {
-                    webSocket.send(response(id, JSONObject().put("session_id", "test-session")
-                        .put("stored_session_id", "stored-test-session")))
+                    val session = nextSession.incrementAndGet()
+                    webSocket.send(response(id, JSONObject().put("session_id", "live-$session")
+                        .put("stored_session_id", "stored-$session")))
                 }
                 "session.resume" -> {
-                    if (request.getJSONObject("params").optString("session_id") == "stored-test-session") {
-                        webSocket.send(response(id, JSONObject().put("session_id", "resumed-session")))
+                    val session = request.getJSONObject("params").optString("session_id")
+                        .removePrefix("stored-").toIntOrNull()
+                    if (session != null && session in 1..nextSession.get()) {
+                        webSocket.send(response(id, JSONObject().put("session_id", "resumed-$session")))
                     } else {
-                        webSocket.close(1002, "Invalid fixture session")
+                        webSocket.send(JSONObject().put("jsonrpc", "2.0").put("id", id)
+                            .put("error", JSONObject().put("code", 404)).toString())
                     }
                 }
                 "plugin.ada-notifications.registration" -> {
@@ -203,6 +261,7 @@ class HermesGatewayAssistantTest {
                 }
                 "prompt.submit" -> {
                     val params = request.getJSONObject("params")
+                    onPrompt(params.getString("session_id"))
                     val admission = "turn-$id"
                     val reply = "Reply to ${params.getString("text")}"
                     webSocket.send(response(id, JSONObject().put("admission_id", admission)))

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
             initializer {
                 val enrollment = NotificationEnrollment(applicationContext)
                 val alerts = AdaAlerts(applicationContext)
-                ChatViewModel(AndroidHermesCredentialStore(applicationContext)) {
+                ChatViewModel(AndroidHermesCredentialStore(applicationContext), AndroidChatSessionStore(applicationContext)) {
                     when {
                         !NotificationEnrollment.available(applicationContext) -> AdaCallReadiness.UNAVAILABLE
                         enrollment.status != "registered" || !enrollment.acceptsPush() -> AdaCallReadiness.NOTIFICATIONS_OFF
@@ -141,7 +142,11 @@ private fun AdaScreen(
 ) {
     val state by chat.state.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showSettings) { showSettings = false }
+    var showChats by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showSettings || showChats) {
+        showSettings = false
+        showChats = false
+    }
 
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -149,8 +154,14 @@ private fun AdaScreen(
         topBar = {
             AdaHeader(
                 showSettings = showSettings,
+                showChats = showChats,
+                title = state.sessions.firstOrNull { it.id == state.sessionId }?.title ?: "Ada",
+                chatsEnabled = state.endpoint != null && !state.sending,
                 connection = state.connection,
-                onNavigate = { showSettings = !showSettings },
+                onNavigate = {
+                    if (showChats) showChats = false else showSettings = !showSettings
+                },
+                onChats = { showChats = true },
             )
         },
     ) { padding ->
@@ -180,6 +191,16 @@ private fun AdaScreen(
                         }
                     },
                 )
+            } else if (showChats) {
+                ChatHistoryScreen(
+                    sessions = state.sessions,
+                    selected = state.sessionId,
+                    modifier = content,
+                    onNew = { chat.newChat().also { if (it) showChats = false } },
+                    onOpen = { id -> chat.selectChat(id).also { if (it) showChats = false } },
+                    onRename = chat::renameChat,
+                    onDelete = chat::deleteChat,
+                )
             } else {
                 ChatScreen(chat, state, content, onCallDemo) { showSettings = true }
             }
@@ -188,7 +209,16 @@ private fun AdaScreen(
 }
 
 @Composable
-private fun AdaHeader(showSettings: Boolean, connection: HermesConnectionStatus, onNavigate: () -> Unit) {
+private fun AdaHeader(
+    showSettings: Boolean,
+    showChats: Boolean,
+    title: String,
+    chatsEnabled: Boolean,
+    connection: HermesConnectionStatus,
+    onNavigate: () -> Unit,
+    onChats: () -> Unit,
+) {
+    val inChat = !showSettings && !showChats
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -199,7 +229,7 @@ private fun AdaHeader(showSettings: Boolean, connection: HermesConnectionStatus,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (showSettings) {
+                    if (!inChat) {
                         IconButton(onClick = onNavigate) {
                             Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to chat")
                         }
@@ -208,15 +238,18 @@ private fun AdaHeader(showSettings: Boolean, connection: HermesConnectionStatus,
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (showSettings) "Settings" else "Ada",
+                            if (showSettings) "Settings" else if (showChats) "Chats" else title,
                             modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (!showSettings) {
+                        if (inChat) {
                             ConnectionStatusPill(connection)
                         }
                     }
-                    if (!showSettings) {
+                    if (inChat) {
+                        TextButton(onClick = onChats, enabled = chatsEnabled) { Text("Chats") }
                         FilledTonalIconButton(onClick = onNavigate) {
                             Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
                         }
@@ -268,7 +301,7 @@ private fun ChatScreen(
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.sending) {
+    LaunchedEffect(state.sessionId, state.messages.size, state.sending) {
         if (state.messages.isNotEmpty()) {
             listState.scrollToItem(if (state.sending) state.messages.size else state.messages.lastIndex)
         }

@@ -15,7 +15,7 @@ enum class HermesConnectionStatus {
     NOT_CONFIGURED, UNVERIFIED, CHECKING, CONNECTED, CHECK_FAILED, TOKEN_REJECTED,
 }
 
-data class ChatState(
+internal data class ChatState(
     val endpoint: String? = null,
     val connection: HermesConnectionStatus = HermesConnectionStatus.NOT_CONFIGURED,
     val messages: List<Message> = emptyList(),
@@ -24,18 +24,23 @@ data class ChatState(
     val replyAccepted: Boolean = false,
     val error: String? = null,
     val notificationRequest: String? = null,
+    val sessions: List<ChatSessionSummary> = emptyList(),
+    val sessionId: String? = null,
 )
 
 internal enum class AdaCallReadiness { UNAVAILABLE, NOTIFICATIONS_OFF, CALLS_OFF, READY }
 
 internal class ChatViewModel(
     private val store: HermesCredentialStore,
+    private val sessions: ChatSessionStore,
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
     private var connectionCheck: Job? = null
     private val handledNotificationRequests = mutableSetOf<String>()
     private var credentials: HermesCredentials? = null
+    private var sessionScope: String? = null
+    private var gatewaySessionId: String? = null
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
 
@@ -53,6 +58,75 @@ internal class ChatViewModel(
     }
 
     fun savedToken(): String? = credentials?.token
+
+    fun newChat() = selectChat(null)
+
+    fun selectChat(id: String?): Boolean = changeSessions("Could not open that chat.") { scope ->
+        if (id != null && id == state.value.sessionId) return@changeSessions
+        val session = id?.let { checkNotNull(sessions.load(scope, it)) }
+        sessions.select(scope, id)
+        showSession(session)
+    }
+
+    fun renameChat(id: String, title: String): Boolean {
+        val clean = title.trim()
+        if (clean.isEmpty() || clean.length > 100) return false
+        return changeSessions("Could not rename that chat.") { scope ->
+            sessions.rename(scope, id, clean)
+            mutableState.value = state.value.copy(
+                sessions = state.value.sessions.map { if (it.id == id) it.copy(title = clean) else it },
+                error = null,
+            )
+        }
+    }
+
+    fun deleteChat(id: String): Boolean = changeSessions("Could not delete that chat from this phone.") { scope ->
+        sessions.delete(scope, id)
+        if (state.value.sessionId == id) showSession(null)
+        mutableState.value = state.value.copy(sessions = state.value.sessions.filterNot { it.id == id }, error = null)
+    }
+
+    private inline fun changeSessions(error: String, change: (String) -> Unit): Boolean {
+        val scope = sessionScope ?: return false
+        if (state.value.sending) return false
+        return try {
+            change(scope)
+            true
+        } catch (_: Exception) {
+            mutableState.value = state.value.copy(error = error)
+            false
+        }
+    }
+
+    private fun showSession(session: ChatSession?) {
+        gatewaySessionId = session?.gatewayId
+        mutableState.value = state.value.copy(
+            sessionId = session?.summary?.id,
+            messages = session?.messages.orEmpty(),
+            draft = session?.pendingDraft.orEmpty(),
+            notificationRequest = null,
+            error = session?.pendingDraft?.let { "A previous send didn’t finish in Ada. Review the draft before sending it again." },
+        )
+    }
+
+    private fun saveTurn(messages: List<Message>, pendingDraft: String? = null) {
+        val scope = sessionScope ?: return
+        val current = state.value
+        val summary = current.sessions.firstOrNull { it.id == current.sessionId } ?: ChatSessionSummary(
+            UUID.randomUUID().toString(),
+            (messages.firstOrNull()?.text ?: checkNotNull(pendingDraft))
+                .trim().lineSequence().first().take(72),
+        )
+        try {
+            sessions.save(scope, ChatSession(summary, messages, gatewaySessionId, pendingDraft))
+        } catch (_: Exception) {
+            throw ChatSaveException()
+        }
+        mutableState.value = current.copy(
+            sessionId = summary.id,
+            sessions = listOf(summary) + current.sessions.filterNot { it.id == summary.id },
+        )
+    }
 
     fun checkHermes(showProgress: Boolean = true) {
         val active = assistant ?: return
@@ -130,13 +204,21 @@ internal class ChatViewModel(
         connectionCheck = null
         (assistant as? AutoCloseable)?.close()
         handledNotificationRequests.clear()
+        val draft = state.value.draft.takeIf { credentials == null && updated != null }.orEmpty()
         credentials = updated
         assistant = connection
+        sessionScope = updated?.chatScope()
+        gatewaySessionId = null
         mutableState.value = ChatState(
             endpoint = updated?.endpoint,
             connection = if (updated == null) HermesConnectionStatus.NOT_CONFIGURED else HermesConnectionStatus.UNVERIFIED,
-            draft = state.value.draft,
+            draft = draft,
         )
+        val scope = sessionScope ?: return
+        changeSessions("Could not restore saved chats on this phone.") {
+            mutableState.value = state.value.copy(sessions = sessions.list(scope))
+            sessions.activeId(scope)?.let { id -> showSession(sessions.load(scope, id)) }
+        }
     }
 
     override fun onCleared() {
@@ -157,7 +239,8 @@ internal class ChatViewModel(
         val activeAssistant = assistant
         val demo = if (activeAssistant is HermesGatewayAssistant) null else parseCallDemo(text)
         if (demo != null) {
-            mutableState.value = current.copy(messages = history, draft = "", error = null)
+            if (!saveBeforeSend(history)) return
+            mutableState.value = state.value.copy(messages = history, draft = "", error = null)
             onCallDemo(demo)
             return
         }
@@ -179,8 +262,10 @@ internal class ChatViewModel(
                 else -> null
             }
             if (reply != null) {
-                mutableState.value = current.copy(
-                    messages = history + Message(Role.ASSISTANT, reply),
+                val localHistory = history + Message(Role.ASSISTANT, reply)
+                if (!saveBeforeSend(localHistory)) return
+                mutableState.value = state.value.copy(
+                    messages = localHistory,
                     draft = if (wantsCall) current.draft else "",
                     error = null,
                     notificationRequest = if (readiness == AdaCallReadiness.NOTIFICATIONS_OFF) UUID.randomUUID().toString() else null,
@@ -192,7 +277,8 @@ internal class ChatViewModel(
             connectionCheck?.cancel()
             connectionCheck = null
         }
-        mutableState.value = current.copy(
+        if (!saveBeforeSend(current.messages, current.draft)) return
+        mutableState.value = state.value.copy(
             messages = history,
             draft = "",
             sending = true,
@@ -207,14 +293,28 @@ internal class ChatViewModel(
                     val instructions = if (wantsCall) "$hermesScheduleInstructions $adaCallInstructions" else hermesScheduleInstructions
                     history.dropLast(1) + Message(Role.USER, "$text\n\n$instructions")
                 } else history
-                val reply = activeAssistant.reply(outgoing) {
+                val onAccepted = {
                     mutableState.value = state.value.copy(replyAccepted = true, connection = HermesConnectionStatus.CONNECTED)
                 }
+                val reply = if (activeAssistant is HermesGatewayAssistant) {
+                    activeAssistant.replyInSession(outgoing, gatewaySessionId, onSession = { id ->
+                        gatewaySessionId = id
+                        saveTurn(current.messages, current.draft)
+                    }, onAccepted = onAccepted)
+                } else activeAssistant.reply(outgoing, onAccepted)
+                val completed = history + Message(Role.ASSISTANT, reply)
+                val saveError = try {
+                    saveTurn(completed)
+                    null
+                } catch (_: ChatSaveException) {
+                    "This reply is visible here, but Ada couldn’t save it on this phone."
+                }
                 mutableState.value = state.value.copy(
-                    messages = history + Message(Role.ASSISTANT, reply),
+                    messages = completed,
                     sending = false,
                     replyAccepted = false,
                     connection = HermesConnectionStatus.CONNECTED,
+                    error = saveError,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -224,10 +324,11 @@ internal class ChatViewModel(
                     draft = current.draft,
                     sending = false,
                     replyAccepted = false,
-                    connection = if (failure is HermesTurnException && failure.gatewayResponded) {
+                    connection = if (failure is ChatSaveException || failure is HermesTurnException && failure.gatewayResponded) {
                         HermesConnectionStatus.CONNECTED
                     } else failure.connectionStatus(),
                     error = when (failure) {
+                        is ChatSaveException -> "Ada couldn’t save the Hermes session on this phone. Your message wasn’t sent."
                         is HermesTurnException -> failure.message
                         is HermesAuthenticationException -> "The API token was rejected. Update it in Settings."
                         else -> "No reply received. Check your connection settings before sending again."
@@ -236,7 +337,17 @@ internal class ChatViewModel(
             }
         }
     }
+
+    private fun saveBeforeSend(messages: List<Message>, pendingDraft: String? = null): Boolean = try {
+        saveTurn(messages, pendingDraft)
+        true
+    } catch (_: ChatSaveException) {
+        mutableState.value = state.value.copy(error = "Could not save the chat on this phone.")
+        false
+    }
 }
+
+private class ChatSaveException : Exception()
 
 private fun Exception.connectionStatus() = if (this is HermesAuthenticationException) {
     HermesConnectionStatus.TOKEN_REJECTED
