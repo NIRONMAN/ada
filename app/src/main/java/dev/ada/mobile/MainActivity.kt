@@ -10,7 +10,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -28,7 +34,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -189,7 +199,7 @@ private fun AdaHeader(showSettings: Boolean, connection: HermesConnectionStatus,
                             style = MaterialTheme.typography.titleLarge,
                         )
                         if (!showSettings) {
-                            HermesStatusPill(connection)
+                            ConnectionStatusPill(connection)
                         }
                     }
                     if (!showSettings) {
@@ -205,15 +215,15 @@ private fun AdaHeader(showSettings: Boolean, connection: HermesConnectionStatus,
 }
 
 @Composable
-private fun HermesStatusPill(status: HermesConnectionStatus) {
+private fun ConnectionStatusPill(status: HermesConnectionStatus) {
     val colors = MaterialTheme.colorScheme
     val (label, tint, background) = when (status) {
-        HermesConnectionStatus.NOT_CONFIGURED -> Triple("Hermes · Set up", colors.onSurfaceVariant, colors.surfaceVariant)
-        HermesConnectionStatus.UNVERIFIED -> Triple("Hermes · Unverified", colors.onSurfaceVariant, colors.surfaceVariant)
-        HermesConnectionStatus.CHECKING -> Triple("Hermes · Checking", colors.primary, colors.primaryContainer)
-        HermesConnectionStatus.CONNECTED -> Triple("Hermes · Connected", Color(0xFF175B38), Color(0xFFDEF3E6))
-        HermesConnectionStatus.CHECK_FAILED -> Triple("Hermes · Check failed", colors.onErrorContainer, colors.errorContainer)
-        HermesConnectionStatus.TOKEN_REJECTED -> Triple("Hermes · Token rejected", colors.onErrorContainer, colors.errorContainer)
+        HermesConnectionStatus.NOT_CONFIGURED -> Triple("Set up a connection", colors.onSurfaceVariant, colors.surfaceVariant)
+        HermesConnectionStatus.UNVERIFIED -> Triple("Connection unconfirmed", colors.onSurfaceVariant, colors.surfaceVariant)
+        HermesConnectionStatus.CHECKING -> Triple("Connecting", colors.primary, colors.primaryContainer)
+        HermesConnectionStatus.CONNECTED -> Triple("Connected", Color(0xFF175B38), Color(0xFFDEF3E6))
+        HermesConnectionStatus.CHECK_FAILED -> Triple("Connection unconfirmed", colors.onErrorContainer, colors.errorContainer)
+        HermesConnectionStatus.TOKEN_REJECTED -> Triple("Token rejected", colors.onErrorContainer, colors.errorContainer)
     }
     Surface(shape = CircleShape, color = background, contentColor = tint) {
         Row(
@@ -269,8 +279,8 @@ private fun ChatScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        if (state.endpoint == null) "Connect Hermes to start a conversation."
-                        else "Messages are sent to your configured Hermes server.",
+                        if (state.endpoint == null) "Connect an assistant to start a conversation."
+                        else "Ada sends your messages to your connected assistant.",
                         modifier = Modifier.widthIn(max = 300.dp),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -279,7 +289,7 @@ private fun ChatScreen(
                     if (state.endpoint == null) {
                         Spacer(Modifier.height(20.dp))
                         Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Connect Hermes")
+                            Text("Connect an assistant")
                         }
                     }
                 }
@@ -292,8 +302,8 @@ private fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 items(state.messages) { message -> MessageBubble(message) }
-                if (state.sending) item(key = "hermes-reply-progress") {
-                    HermesReplyLoader(state.replyAccepted)
+                if (state.sending) item(key = "reply-progress") {
+                    AdaReplyLoader(state.connection == HermesConnectionStatus.CHECKING, state.replyAccepted)
                 }
             }
         }
@@ -325,28 +335,53 @@ private fun ChatScreen(
 }
 
 @Composable
-private fun HermesReplyLoader(accepted: Boolean) {
+private fun AdaReplyLoader(connecting: Boolean, accepted: Boolean) {
     var takingLonger by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(12_000)
         takingLonger = true
     }
     Surface(
-        modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.widthIn(max = 340.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val orbit = rememberInfiniteTransition(label = "Ada reply orbit")
+            val angle = orbit.animateFloat(
+                initialValue = -90f,
+                targetValue = 270f,
+                animationSpec = infiniteRepeatable(tween(1_350, easing = LinearEasing)),
+                label = "Orbit angle",
+            )
+            val colors = MaterialTheme.colorScheme
+            Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                AdaMark(34.dp)
+                Canvas(Modifier.matchParentSize()) {
+                    val inset = 2.dp.toPx()
+                    val track = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
+                    val origin = Offset(inset, inset)
+                    drawCircle(colors.outlineVariant, radius = arcSize.width / 2, style = track)
+                    drawArc(colors.primary, angle.value, 110f, false, origin, arcSize, style = track)
+                    drawArc(colors.secondary, angle.value + 153f, 26f, false, origin, arcSize, style = track)
+                }
+            }
             Text(
                 when {
-                    takingLonger -> "Still waiting for a Hermes reply…"
-                    accepted -> "Hermes accepted your message"
-                    else -> "Waiting for Hermes…"
+                    connecting && takingLonger -> "Still connecting…"
+                    connecting -> "Connecting…"
+                    takingLonger -> "Still waiting for a reply…"
+                    accepted -> "Preparing a reply…"
+                    else -> "Waiting for a reply…"
                 },
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
             )
-            LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }
@@ -372,7 +407,7 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
                 value = state.draft,
                 onValueChange = onEdit,
                 modifier = Modifier.weight(1f).semantics { contentDescription = "Message" },
-                placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Message Hermes") },
+                placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Type a message") },
                 enabled = enabled,
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -406,13 +441,13 @@ private fun MessageBubble(message: Message) {
         horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            if (fromUser) "You" else "Hermes",
-            modifier = Modifier.padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (fromUser) {
+            Text(
+                "You",
+                modifier = Modifier.padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             BoxWithConstraints {
                 Surface(
                     modifier = Modifier.widthIn(max = minOf(500.dp, maxWidth * 0.84f)),
@@ -478,7 +513,7 @@ private fun HermesSettings(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         SettingsCard("Hermes connection") {
-            HermesStatusPill(connection)
+            ConnectionStatusPill(connection)
             Text(
                 "Ada saves your connection securely on this device.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

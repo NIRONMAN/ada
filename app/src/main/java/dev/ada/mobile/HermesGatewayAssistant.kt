@@ -38,7 +38,7 @@ internal class HermesGatewayAssistant(
     override suspend fun checkConnection() {
         val probe = Connection()
         try {
-            withTimeoutOrNull(8_000) { probe.rpc("runtime.describe") }
+            withTimeoutOrNull(25_000) { probe.rpc("runtime.describe") }
                 ?: throw IOException("Hermes connection check timed out")
         } finally {
             probe.close()
@@ -52,7 +52,7 @@ internal class HermesGatewayAssistant(
             return withTimeoutOrNull(90_000) {
                 val id = sessionId ?: attach(active)
                 active.prompt(id, history.last().text, onAccepted)
-            } ?: throw HermesTurnException("Hermes did not finish the reply in time.", gatewayResponded = false)
+            } ?: throw HermesTurnException("The reply timed out.", gatewayResponded = false)
         } catch (error: Exception) {
             close()
             throw error
@@ -159,11 +159,11 @@ internal class HermesGatewayAssistant(
                     }
                     val payload = completed.getJSONObject("payload")
                     if (payload.optString("failure_reason") == "billing") {
-                        throw HermesTurnException("Hermes could not reply because its model provider reported a billing issue.")
+                        throw HermesTurnException("The model provider reported a billing issue. Your message did not receive a reply.")
                     }
                     if (payload.optBoolean("partial") || payload.optString("status") == "error" ||
                         payload.optString("outcome") in setOf("failed", "interrupted", "cancelled")
-                    ) throw HermesTurnException("Hermes accepted the message, but the turn failed.")
+                    ) throw HermesTurnException("Your message was received, but no reply could be completed.")
                     return payload.nonEmptyString("text")
                         ?: throw IOException("Empty assistant reply")
                 }

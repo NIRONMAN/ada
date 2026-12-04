@@ -29,7 +29,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Open the **Settings** gear in the top-right corner. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
 
-Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The Hermes pill reflects the latest gateway check or chat request. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
+Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The connection pill reflects the latest gateway check or chat request. You can start drafting while Ada checks the connection. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
 
 Displayed chat history stays in memory. With the TUI gateway, Ada sends each new message to the same Hermes session, where Hermes can store the conversation. With chat completions, Ada sends the current conversation with each request. Changing connection credentials starts a new conversation.
 

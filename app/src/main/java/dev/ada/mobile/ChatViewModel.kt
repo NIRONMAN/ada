@@ -37,7 +37,7 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
         try {
             store.load()?.let { applyConnection(it, createAssistant(it)) }
         } catch (_: Exception) {
-            mutableState.value = ChatState(error = "Could not restore Hermes settings. Enter them again in Settings.")
+            mutableState.value = ChatState(error = "Could not restore your connection. Enter it again in Settings.")
         }
     }
 
@@ -148,12 +148,20 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
         }
         val activeAssistant = assistant
         if (activeAssistant == null) {
-            mutableState.value = current.copy(error = "Connect Hermes in Settings to send a message.")
+            mutableState.value = current.copy(error = "Set up a connection in Settings to send a message.")
             return
         }
         connectionCheck?.cancel()
         connectionCheck = null
-        mutableState.value = current.copy(messages = history, draft = "", sending = true, error = null)
+        mutableState.value = current.copy(
+            messages = history,
+            draft = "",
+            sending = true,
+            error = null,
+            connection = if (current.connection == HermesConnectionStatus.CONNECTED) {
+                current.connection
+            } else HermesConnectionStatus.CHECKING,
+        )
         viewModelScope.launch {
             try {
                 val reply = activeAssistant.reply(history) {
@@ -178,7 +186,7 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
                     } else failure.connectionStatus(),
                     error = when (failure) {
                         is HermesTurnException -> failure.message
-                        is HermesAuthenticationException -> "Hermes rejected the API token. Update it in Settings."
+                        is HermesAuthenticationException -> "The API token was rejected. Update it in Settings."
                         else -> "No reply received. Check your connection settings before sending again."
                     },
                 )

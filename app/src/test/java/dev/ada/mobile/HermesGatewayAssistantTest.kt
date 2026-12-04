@@ -1,5 +1,6 @@
 package dev.ada.mobile
 
+import java.util.concurrent.TimeUnit.SECONDS
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.WebSocket
@@ -35,7 +36,7 @@ class HermesGatewayAssistantTest {
             val failure = assertThrows(HermesTurnException::class.java) {
                 runBlocking { assistant.reply(listOf(Message(Role.USER, "hello"))) }
             }
-            assertEquals("Hermes could not reply because its model provider reported a billing issue.", failure.message)
+            assertEquals("The model provider reported a billing issue. Your message did not receive a reply.", failure.message)
         }
     }
 
@@ -59,9 +60,9 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
-    fun verifiesTheGatewayWithoutCreatingAChatSession() {
+    fun verifiesASlowGatewayWithoutCreatingAChatSession() {
         val methods = mutableListOf<String>()
-        withGateway(billingError = false, onMethod = methods::add) { assistant, server ->
+        withGateway(billingError = false, onMethod = methods::add, upgradeDelaySeconds = 9) { assistant, server ->
             runBlocking { assistant.checkConnection() }
             assertEquals(listOf("runtime.describe"), methods)
             assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
@@ -93,6 +94,7 @@ class HermesGatewayAssistantTest {
         onNotificationRequest: (String) -> Unit = {},
         onMethod: (String) -> Unit = {},
         rejectedToken: Boolean = false,
+        upgradeDelaySeconds: Long = 0,
         test: (HermesGatewayAssistant, MockWebServer) -> Unit,
     ) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
@@ -102,8 +104,9 @@ class HermesGatewayAssistantTest {
 
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
-            server.enqueue(if (rejectedToken) MockResponse().setResponseCode(401)
-                else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod)))
+            val response = if (rejectedToken) MockResponse().setResponseCode(401)
+                else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod))
+            server.enqueue(response.setHeadersDelay(upgradeDelaySeconds, SECONDS))
             HermesGatewayAssistant(server.url("/").toString(), "test-token", client, onNotificationRequest).use { assistant ->
                 test(assistant, server)
             }
