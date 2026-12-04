@@ -10,11 +10,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -35,10 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -62,6 +65,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -295,15 +301,32 @@ private fun ChatScreen(
                 }
             }
         } else {
+            val hasReply = state.messages.last().role == Role.ASSISTANT
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                items(state.messages) { message -> MessageBubble(message) }
-                if (state.sending) item(key = "reply-progress") {
-                    AdaReplyLoader(state.connection == HermesConnectionStatus.CHECKING, state.replyAccepted)
+                items(if (hasReply) state.messages.dropLast(1) else state.messages) { message ->
+                    MessageBubble(message)
+                }
+                val replyIndex = state.messages.size - if (hasReply) 1 else 0
+                if (state.sending || hasReply) item(key = "reply-$replyIndex") {
+                    AnimatedContent(
+                        targetState = state,
+                        contentKey = { it.sending },
+                        transitionSpec = {
+                            (fadeIn(tween(250, delayMillis = 100)) togetherWith fadeOut(tween(290))).using(null)
+                        },
+                        label = "Chat reply",
+                    ) { turn ->
+                        if (turn.sending) {
+                            AdaReplyLoader(turn.connection == HermesConnectionStatus.CHECKING, turn.replyAccepted)
+                        } else {
+                            MessageBubble(turn.messages.last())
+                        }
+                    }
                 }
             }
         }
@@ -342,7 +365,7 @@ private fun AdaReplyLoader(connecting: Boolean, accepted: Boolean) {
         takingLonger = true
     }
     Surface(
-        modifier = Modifier.widthIn(max = 340.dp),
+        modifier = Modifier.width(248.dp),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
@@ -351,26 +374,7 @@ private fun AdaReplyLoader(connecting: Boolean, accepted: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val orbit = rememberInfiniteTransition(label = "Ada reply orbit")
-            val angle = orbit.animateFloat(
-                initialValue = -90f,
-                targetValue = 270f,
-                animationSpec = infiniteRepeatable(tween(1_350, easing = LinearEasing)),
-                label = "Orbit angle",
-            )
-            val colors = MaterialTheme.colorScheme
-            Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                AdaMark(34.dp)
-                Canvas(Modifier.matchParentSize()) {
-                    val inset = 2.dp.toPx()
-                    val track = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                    val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
-                    val origin = Offset(inset, inset)
-                    drawCircle(colors.outlineVariant, radius = arcSize.width / 2, style = track)
-                    drawArc(colors.primary, angle.value, 110f, false, origin, arcSize, style = track)
-                    drawArc(colors.secondary, angle.value + 153f, 26f, false, origin, arcSize, style = track)
-                }
-            }
+            AdaReplyDots(connecting)
             Text(
                 when {
                     connecting && takingLonger -> "Still connecting…"
@@ -385,6 +389,47 @@ private fun AdaReplyLoader(connecting: Boolean, accepted: Boolean) {
         }
     }
 }
+
+@Composable
+private fun AdaReplyDots(connecting: Boolean) {
+    val pulse = rememberInfiniteTransition(label = "Connecting pulse").animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1_100, easing = LinearEasing)),
+        label = "Pulse phase",
+    )
+    val pulseStrength = animateFloatAsState(if (connecting) 1f else 0f, tween(240), label = "Pulse strength")
+    val rotation = if (connecting) null else {
+        rememberInfiniteTransition(label = "Waiting rotation").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(3_200, easing = LinearEasing)),
+            label = "Dot angle",
+        )
+    }
+    val plum = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(54.dp)) {
+        val pulseAlpha = 1f - pulseStrength.value * .34f * (1f - cos(pulse.value))
+        rotate(rotation?.value ?: 0f) {
+            for (ring in replyDotRings) {
+                for (index in 0 until ring.count) {
+                    val angle = ring.offset + (2 * PI * index / ring.count).toFloat()
+                    val radius = size.minDimension * ring.radius
+                    drawCircle(
+                        color = plum,
+                        radius = (1f + (index % 5) * .24f).dp.toPx(),
+                        center = center + Offset(cos(angle) * radius, sin(angle) * radius),
+                        alpha = (.68f + .28f * sin(angle)) * pulseAlpha,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class ReplyDotRing(val count: Int, val radius: Float, val offset: Float)
+
+private val replyDotRings = listOf(ReplyDotRing(16, .37f, 0f), ReplyDotRing(12, .22f, .24f))
 
 @Composable
 private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () -> Unit) {
