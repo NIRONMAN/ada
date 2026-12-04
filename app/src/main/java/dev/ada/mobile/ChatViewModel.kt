@@ -63,7 +63,9 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
             } catch (failure: Exception) {
                 failure.connectionStatus()
             }
-            mutableState.value = state.value.copy(connection = status)
+            if (!state.value.sending) {
+                mutableState.value = state.value.copy(connection = status)
+            }
         }
     }
 
@@ -151,8 +153,10 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
             mutableState.value = current.copy(error = "Set up a connection in Settings to send a message.")
             return
         }
-        connectionCheck?.cancel()
-        connectionCheck = null
+        if (activeAssistant !is HermesGatewayAssistant) {
+            connectionCheck?.cancel()
+            connectionCheck = null
+        }
         mutableState.value = current.copy(
             messages = history,
             draft = "",

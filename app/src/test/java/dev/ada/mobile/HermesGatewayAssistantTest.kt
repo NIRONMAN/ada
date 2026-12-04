@@ -1,6 +1,9 @@
 package dev.ada.mobile
 
+import java.io.IOException
 import java.util.concurrent.TimeUnit.SECONDS
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.WebSocket
@@ -15,6 +18,57 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class HermesGatewayAssistantTest {
+    @Test
+    fun startupAndPeriodicChecksShareTheChatSocketAndSession() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add, upgrades = 4) { assistant, server ->
+            runBlocking {
+                assistant.checkConnection()
+                assertEquals("Reply to first", assistant.reply(listOf(Message(Role.USER, "first"))))
+                assistant.checkConnection()
+                assertEquals("Reply to second", assistant.reply(listOf(Message(Role.USER, "second"))))
+                assistant.checkConnection()
+            }
+            assertEquals(1, server.requestCount)
+            assertEquals(
+                listOf("runtime.describe", "session.create", "prompt.submit", "runtime.describe", "prompt.submit", "runtime.describe"),
+                methods,
+            )
+        }
+    }
+
+    @Test
+    fun aSendDuringTheStartupCheckUsesTheSameSocket() {
+        withGateway(billingError = false, upgrades = 2) { assistant, server ->
+            runBlocking {
+                val check = async(start = CoroutineStart.UNDISPATCHED) { assistant.checkConnection() }
+                assertEquals("Reply to first", assistant.reply(listOf(Message(Role.USER, "first"))))
+                check.await()
+            }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun resumesTheSessionAfterADroppedConnectionWithoutReplayingThePrompt() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add, upgrades = 2) { assistant, server ->
+            runBlocking {
+                assertEquals("Reply to first", assistant.reply(listOf(Message(Role.USER, "first"))))
+                assertThrows(IOException::class.java) {
+                    runBlocking { assistant.reply(listOf(Message(Role.USER, "disconnect"))) }
+                }
+                assistant.checkConnection()
+                assertEquals("Reply to next", assistant.reply(listOf(Message(Role.USER, "next"))))
+            }
+            assertEquals(2, server.requestCount)
+            assertEquals(
+                listOf("session.create", "prompt.submit", "prompt.submit", "runtime.describe", "session.resume", "prompt.submit"),
+                methods,
+            )
+        }
+    }
+
     @Test
     fun matchesTheReplyToTheSubmittedTurnAndReusesTheSession() {
         withGateway(billingError = false) { assistant, server ->
@@ -32,11 +86,13 @@ class HermesGatewayAssistantTest {
 
     @Test
     fun reportsBillingFailureInsteadOfDisplayingItAsAnAssistantReply() {
-        withGateway(billingError = true) { assistant, _ ->
+        withGateway(billingError = true, upgrades = 2) { assistant, server ->
             val failure = assertThrows(HermesTurnException::class.java) {
                 runBlocking { assistant.reply(listOf(Message(Role.USER, "hello"))) }
             }
             assertEquals("The model provider reported a billing issue. Your message did not receive a reply.", failure.message)
+            runBlocking { assistant.checkConnection() }
+            assertEquals(1, server.requestCount)
         }
     }
 
@@ -95,6 +151,7 @@ class HermesGatewayAssistantTest {
         onMethod: (String) -> Unit = {},
         rejectedToken: Boolean = false,
         upgradeDelaySeconds: Long = 0,
+        upgrades: Int = 1,
         test: (HermesGatewayAssistant, MockWebServer) -> Unit,
     ) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
@@ -104,9 +161,11 @@ class HermesGatewayAssistantTest {
 
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
-            val response = if (rejectedToken) MockResponse().setResponseCode(401)
-                else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod))
-            server.enqueue(response.setHeadersDelay(upgradeDelaySeconds, SECONDS))
+            repeat(upgrades) {
+                val response = if (rejectedToken) MockResponse().setResponseCode(401)
+                    else MockResponse().withWebSocketUpgrade(TestGateway(billingError, onMethod))
+                server.enqueue(response.setHeadersDelay(upgradeDelaySeconds, SECONDS))
+            }
             HermesGatewayAssistant(server.url("/").toString(), "test-token", client, onNotificationRequest).use { assistant ->
                 test(assistant, server)
             }
@@ -125,7 +184,15 @@ class HermesGatewayAssistantTest {
             when (method) {
                 "runtime.describe" -> webSocket.send(response(id, JSONObject()))
                 "session.create" -> {
-                    webSocket.send(response(id, JSONObject().put("session_id", "test-session")))
+                    webSocket.send(response(id, JSONObject().put("session_id", "test-session")
+                        .put("stored_session_id", "stored-test-session")))
+                }
+                "session.resume" -> {
+                    if (request.getJSONObject("params").optString("session_id") == "stored-test-session") {
+                        webSocket.send(response(id, JSONObject().put("session_id", "resumed-session")))
+                    } else {
+                        webSocket.close(1002, "Invalid fixture session")
+                    }
                 }
                 "plugin.ada-notifications.registration" -> {
                     if (request.getJSONObject("params").optString("token") == "fixture-token") {
@@ -139,6 +206,10 @@ class HermesGatewayAssistantTest {
                     val admission = "turn-$id"
                     val reply = "Reply to ${params.getString("text")}"
                     webSocket.send(response(id, JSONObject().put("admission_id", admission)))
+                    if (params.getString("text") == "disconnect") {
+                        webSocket.close(1011, "Fixture disconnect during reply")
+                        return
+                    }
                     if (params.getString("text") == "Enable notifications") {
                         webSocket.send(notificationRequest("other-session", "ignored-request"))
                         webSocket.send(notificationRequest(params.getString("session_id"), "active-request"))

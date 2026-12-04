@@ -1,7 +1,10 @@
 package dev.ada.mobile
 
 import java.io.IOException
+import java.util.concurrent.TimeUnit.SECONDS
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,8 +28,8 @@ internal class HermesGatewayAssistant(
         .url(endpoint)
         .header("Authorization", "Bearer $token")
         .build()
+    private val conversation = Mutex()
     private var connection: Connection? = null
-    private var sessionId: String? = null
     private var storedSessionId: String? = null
 
     init {
@@ -35,28 +38,33 @@ internal class HermesGatewayAssistant(
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
 
-    override suspend fun checkConnection() {
-        val probe = Connection()
+    override suspend fun checkConnection(): Unit = conversation.withLock {
+        val active = activeConnection()
         try {
-            withTimeoutOrNull(25_000) { probe.rpc("runtime.describe") }
+            withTimeoutOrNull(25_000) { active.rpc("runtime.describe") }
                 ?: throw IOException("Hermes connection check timed out")
-        } finally {
-            probe.close()
-        }
-    }
-
-    override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String {
-        if (connection?.isClosed == true) close()
-        val active = connection ?: Connection().also { connection = it }
-        try {
-            return withTimeoutOrNull(90_000) {
-                val id = sessionId ?: attach(active)
-                active.prompt(id, history.last().text, onAccepted)
-            } ?: throw HermesTurnException("The reply timed out.", gatewayResponded = false)
         } catch (error: Exception) {
             close()
             throw error
         }
+    }
+
+    override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String = conversation.withLock {
+        val active = activeConnection()
+        try {
+            withTimeoutOrNull(90_000) {
+                val id = active.sessionId ?: attach(active)
+                active.prompt(id, history.last().text, onAccepted)
+            } ?: throw HermesTurnException("The reply timed out.", gatewayResponded = false)
+        } catch (error: Exception) {
+            if (error !is HermesTurnException || !error.gatewayResponded) close()
+            throw error
+        }
+    }
+
+    private fun activeConnection(): Connection {
+        if (connection?.isClosed == true) close()
+        return connection ?: Connection().also { connection = it }
     }
 
     suspend fun updateNotificationRegistration(params: JSONObject): String {
@@ -80,13 +88,12 @@ internal class HermesGatewayAssistant(
         storedSessionId = result.nonEmptyString("stored_session_id")
             ?: result.nonEmptyString("session_key")
             ?: stored
-        return result.getString("session_id").also { sessionId = it }
+        return result.getString("session_id").also { active.sessionId = it }
     }
 
     override fun close() {
         connection?.close()
         connection = null
-        sessionId = null
     }
 
     private inner class Connection : WebSocketListener() {
@@ -94,6 +101,7 @@ internal class HermesGatewayAssistant(
         @Volatile
         var isClosed = false
             private set
+        var sessionId: String? = null
         private var nextId = 0
         private val socket = httpClient.newWebSocket(request, this)
 
@@ -207,6 +215,7 @@ internal class HermesGatewayAssistant(
         val client = OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)
+            .pingInterval(15, SECONDS)
             .build()
     }
 }
