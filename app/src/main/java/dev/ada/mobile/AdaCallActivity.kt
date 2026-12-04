@@ -49,6 +49,7 @@ class AdaCallActivity : ComponentActivity() {
     private var ringtone: Ringtone? = null
     private var speech: TextToSpeech? = null
     private var answered by mutableStateOf(false)
+    private var answerOnFocus = false
     private var speechStatus by mutableStateOf("")
     private var answering by mutableStateOf(false)
     private var speakerOn by mutableStateOf(false)
@@ -76,6 +77,7 @@ class AdaCallActivity : ComponentActivity() {
                 android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
         applyAdaSystemBars(darkTheme = true)
+        answerOnFocus = savedInstanceState == null && callId != null && intent.action == ACTION_ANSWER
         if (answered) speechStatus = "Playback stopped"
         else lifecycleScope.launch {
             delay(60_000)
@@ -168,6 +170,17 @@ class AdaCallActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || answered || isFinishing) return
+        if (callId?.let { !alerts.hasCall(it) } == true) {
+            finish()
+        } else if (answerOnFocus) {
+            answerOnFocus = false
+            answer()
+        }
+    }
+
     override fun onStop() {
         ringtone?.stop()
         ringtone = null
@@ -206,6 +219,10 @@ class AdaCallActivity : ComponentActivity() {
 
     private fun startPlayback() {
         if (isFinishing || isDestroyed) return
+        if (callId?.let { !alerts.hasCall(it) } == true) {
+            finish()
+            return
+        }
         callId?.let(alerts::clearCall)
         answered = true
         if (Build.VERSION.SDK_INT >= 27) {
@@ -274,6 +291,7 @@ class AdaCallActivity : ComponentActivity() {
     }
 
     companion object {
+        internal const val ACTION_ANSWER = "dev.ada.mobile.action.ANSWER_CALL"
         private const val EXTRA_BODY = "body"
 
         internal fun intent(context: Context, body: String, id: String? = null) =

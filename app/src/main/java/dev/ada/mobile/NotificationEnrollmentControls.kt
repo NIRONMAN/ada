@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 
 @Composable
 internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) {
@@ -80,8 +82,10 @@ internal fun CallSettings(onCallDemo: (String) -> Unit) {
     val alerts = remember(context) { AdaAlerts(context) }
     var enabled by remember { mutableStateOf(alerts.callsEnabled()) }
     var fullScreen by remember { mutableStateOf(alerts.fullScreenAllowed()) }
-    val fullScreenSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    var channelNeedsAttention by remember { mutableStateOf(alerts.callChannelNeedsAttention()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         fullScreen = alerts.fullScreenAllowed()
+        channelNeedsAttention = alerts.callChannelNeedsAttention()
     }
     Text("Let Hermes ring this phone for urgent alerts or for updates you leave unopened for ten minutes.")
     OutlinedButton(onClick = {
@@ -91,9 +95,17 @@ internal fun CallSettings(onCallDemo: (String) -> Unit) {
     if (enabled && !fullScreen && Build.VERSION.SDK_INT >= 34) {
         Text("Allow full-screen alerts to show incoming calls over the lock screen.")
         OutlinedButton(onClick = {
-            fullScreenSettings.launch(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+            context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
                 .setData(android.net.Uri.parse("package:${context.packageName}")))
         }) { Text("Open full-screen alert settings") }
+    }
+    if (enabled && channelNeedsAttention) {
+        Text("Allow Ada calls to pop up and play a ringtone in Android notification settings.")
+        OutlinedButton(onClick = {
+            context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, AdaAlerts.CALL_CHANNEL))
+        }) { Text("Open Ada call notification settings") }
     }
     OutlinedButton(onClick = { onCallDemo(CALL_DEMO_MESSAGE) }) { Text("Try an Ada call") }
 }

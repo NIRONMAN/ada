@@ -1,8 +1,10 @@
 package dev.ada.mobile
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -10,6 +12,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -50,6 +53,10 @@ internal class AdaAlerts(context: Context) {
     }
 
     fun fullScreenAllowed() = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
+
+    fun callChannelNeedsAttention(): Boolean = manager.getNotificationChannel(CALL_CHANNEL)?.let {
+        it.importance < NotificationManager.IMPORTANCE_HIGH || it.sound == null
+    } == true
 
     fun receive(id: String, body: String, priority: AlertPriority) = synchronized(lock) {
         if (!enrollment.acceptsPush() || !rememberDelivery(id)) return
@@ -110,7 +117,8 @@ internal class AdaAlerts(context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build())
     }
 
     private fun postCall(id: String, body: String): Boolean {
@@ -122,24 +130,34 @@ internal class AdaAlerts(context: Context) {
         val open = PendingIntent.getActivity(
             app, 0, AdaCallActivity.intent(app, body, id), PendingIntent.FLAG_IMMUTABLE,
         )
+        val answer = PendingIntent.getActivity(
+            app, 0, AdaCallActivity.intent(app, body, id).setAction(AdaCallActivity.ACTION_ANSWER),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val decline = PendingIntent.getBroadcast(
+            app, 0, Intent(app, DeclineAdaCallReceiver::class.java).setData(Uri.parse("ada-call:/$id")),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val caller = Person.Builder().setName("Ada").build()
         val notification = NotificationCompat.Builder(app, CALL_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Incoming Ada call")
-            .setContentText("Open to answer")
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(open)
+            .setFullScreenIntent(open, true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setTimeoutAfter(TimeUnit.MINUTES.toMillis(1))
-        if (fullScreenAllowed()) notification.setFullScreenIntent(open, true)
+            .build()
+            .apply { flags = flags or Notification.FLAG_INSISTENT }
         return post(id, CALL_ID, CALL_CHANNEL, notification)
     }
 
-    private fun post(id: String, number: Int, channel: String, notification: NotificationCompat.Builder): Boolean {
+    private fun post(id: String, number: Int, channel: String, notification: Notification): Boolean {
         if (!manager.areNotificationsEnabled() ||
             manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE
         ) return false
         return try {
-            manager.notify(id, number, notification.build())
+            manager.notify(id, number, notification)
             true
         } catch (_: SecurityException) {
             // Notification permission can change between checking and posting.
@@ -151,12 +169,18 @@ internal class AdaAlerts(context: Context) {
         private val lock = Any()
         private const val UPDATE_ID = 1
         private const val CALL_ID = 2
-        private const val CALL_CHANNEL = "ada_calls"
+        const val CALL_CHANNEL = "ada_calls"
         private const val ESCALATIONS = "ada-alert-escalations"
 
         fun messageId(value: String?): String? = runCatching {
             UUID.fromString(value).toString().takeIf { it == value }
         }.getOrNull()
+    }
+}
+
+class DeclineAdaCallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        AdaAlerts.messageId(intent.data?.lastPathSegment)?.let(AdaAlerts(context)::clearCall)
     }
 }
 
