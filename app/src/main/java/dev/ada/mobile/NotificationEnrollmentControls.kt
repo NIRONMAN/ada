@@ -17,13 +17,17 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 
 @Composable
-internal fun NotificationEnrollmentControls() {
+internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) {
     val context = LocalContext.current
     val enrollment = remember(context) { NotificationEnrollment(context) }
     var localStatus by remember { mutableStateOf<String?>(null) }
     var openSettings by remember { mutableStateOf(false) }
     val work by remember(enrollment) { enrollment.updates }.collectAsState(initial = emptyList())
     val status = remember(work) { enrollment.status }
+    val canReceive = status == "registered" && enrollment.acceptsPush()
+    LaunchedEffect(canReceive) {
+        if (canReceive) onRegistered?.invoke()
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             if (!enrollment.enable()) localStatus = "Connect to the Hermes Agent gateway first."
@@ -37,7 +41,7 @@ internal fun NotificationEnrollmentControls() {
         return
     }
     val message = localStatus ?: when (status) {
-        "registered" -> "Notifications enabled."
+        "registered" -> if (canReceive) "Notifications enabled." else "Allow notifications in Android Settings to receive updates."
         "pending" -> "Registering with Hermes Agent. Ada will retry if the server is unreachable."
         "disabling" -> "Removing this phone’s registration."
         "disabled" -> "Notifications disabled."
@@ -50,7 +54,7 @@ internal fun NotificationEnrollmentControls() {
     if (message != null) {
         Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
-    if (status in listOf("registered", "pending")) {
+    if (canReceive || status == "pending") {
         OutlinedButton(onClick = { localStatus = null; enrollment.disable() }) { Text("Disable notifications") }
     } else if (status != "disabling") {
         OutlinedButton(onClick = {

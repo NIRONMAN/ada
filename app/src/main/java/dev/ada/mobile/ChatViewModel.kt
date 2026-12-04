@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.net.MalformedURLException
 import java.net.URL
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +26,12 @@ data class ChatState(
     val notificationRequest: String? = null,
 )
 
-internal class ChatViewModel(private val store: HermesCredentialStore) : ViewModel() {
+internal enum class AdaCallReadiness { UNAVAILABLE, NOTIFICATIONS_OFF, CALLS_OFF, READY }
+
+internal class ChatViewModel(
+    private val store: HermesCredentialStore,
+    private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
+) : ViewModel() {
     private var assistant: Assistant? = null
     private var connectionCheck: Job? = null
     private val handledNotificationRequests = mutableSetOf<String>()
@@ -137,21 +143,50 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
         (assistant as? AutoCloseable)?.close()
     }
 
+    fun dismissNotificationRequest(request: String) {
+        if (state.value.notificationRequest == request) {
+            mutableState.value = state.value.copy(notificationRequest = null)
+        }
+    }
+
     fun send(onCallDemo: (String) -> Unit) {
         val current = state.value
         val text = current.draft.trim()
         if (text.isEmpty() || current.sending) return
         val history = current.messages + Message(Role.USER, text)
-        val demo = parseCallDemo(text)
+        val activeAssistant = assistant
+        val demo = if (activeAssistant is HermesGatewayAssistant) null else parseCallDemo(text)
         if (demo != null) {
             mutableState.value = current.copy(messages = history, draft = "", error = null)
             onCallDemo(demo)
             return
         }
-        val activeAssistant = assistant
         if (activeAssistant == null) {
             mutableState.value = current.copy(error = "Set up a connection in Settings to send a message.")
             return
+        }
+        val wantsNotifications = enableNotifications.matches(text)
+        val wantsCall = callRequest.containsMatchIn(text)
+        if (activeAssistant is HermesGatewayAssistant && (wantsNotifications || wantsCall)) {
+            val readiness = callReadiness()
+            val reply = when {
+                readiness == AdaCallReadiness.UNAVAILABLE -> "Notifications are unavailable in this build of Ada."
+                readiness == AdaCallReadiness.NOTIFICATIONS_OFF && wantsCall ->
+                    "Tap Enable notifications, allow Android permission if prompted, then send your call request again."
+                readiness == AdaCallReadiness.NOTIFICATIONS_OFF -> "Tap Enable notifications and allow Android permission if prompted."
+                wantsNotifications -> "Notifications are already enabled."
+                readiness == AdaCallReadiness.CALLS_OFF -> "In Ada Settings, choose Allow incoming calls, then send your request again."
+                else -> null
+            }
+            if (reply != null) {
+                mutableState.value = current.copy(
+                    messages = history + Message(Role.ASSISTANT, reply),
+                    draft = if (wantsCall) current.draft else "",
+                    error = null,
+                    notificationRequest = if (readiness == AdaCallReadiness.NOTIFICATIONS_OFF) UUID.randomUUID().toString() else null,
+                )
+                return
+            }
         }
         if (activeAssistant !is HermesGatewayAssistant) {
             connectionCheck?.cancel()
@@ -168,7 +203,11 @@ internal class ChatViewModel(private val store: HermesCredentialStore) : ViewMod
         )
         viewModelScope.launch {
             try {
-                val reply = activeAssistant.reply(history) {
+                val outgoing = if (activeAssistant is HermesGatewayAssistant) {
+                    val instructions = if (wantsCall) "$hermesScheduleInstructions $adaCallInstructions" else hermesScheduleInstructions
+                    history.dropLast(1) + Message(Role.USER, "$text\n\n$instructions")
+                } else history
+                val reply = activeAssistant.reply(outgoing) {
                     mutableState.value = state.value.copy(replyAccepted = true, connection = HermesConnectionStatus.CONNECTED)
                 }
                 mutableState.value = state.value.copy(
@@ -204,6 +243,21 @@ private fun Exception.connectionStatus() = if (this is HermesAuthenticationExcep
 } else HermesConnectionStatus.CHECK_FAILED
 
 internal const val CALL_DEMO_MESSAGE = "Hi, this is Ada. Your call demo is working."
+
+private val enableNotifications = Regex(
+    "(?:please\\s+)?(?:enable|turn on)\\s+(?:ada\\s+)?notifications[.!?]*", RegexOption.IGNORE_CASE,
+)
+private val callRequest = Regex(
+    "^(?:please\\s+)?(?:call me\\b|(?:give me|schedule)\\s+(?:an?\\s+)?(?:ada\\s+)?call\\b)", RegexOption.IGNORE_CASE,
+)
+private const val hermesScheduleInstructions = "For requests to do work later or on a recurring schedule, " +
+    "create a persistent Hermes scheduler job. Use Hermes cronjob_manage for general tasks. " +
+    "Do not sleep or wait in this chat. Confirm only the schedule that Hermes saved."
+
+private const val adaCallInstructions = "This is a request for an incoming Ada call notification. " +
+    "Use send_ada_call with the requested spoken message and either a relative delay in seconds or a Hermes schedule. " +
+    "If the request needs fresh information at the scheduled time, schedule the work in Hermes and have the job " +
+    "invoke send_ada_call when ready. Use an Ada call notification."
 
 internal fun parseCallDemo(text: String): String? {
     val command = text.substringBefore(':').trim().trimEnd('.', '!', '?')

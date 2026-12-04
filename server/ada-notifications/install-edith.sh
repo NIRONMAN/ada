@@ -11,8 +11,10 @@ python3 -m pip --python "$config_dir/venv" --disable-pip-version-check install '
 install -m 600 "$source_dir/ada-notify.py" "$config_dir/ada-notify.py"
 install -m 600 "$source_dir/ada-notifications/registration.py" "$config_dir/registration.py"
 plugin_dir="${HERMES_HOME:-$HOME/.hermes}/plugins/ada-notifications"
-install -d -m 700 "$plugin_dir"
-install -m 600 "$source_dir/ada-notifications/"{plugin.yaml,__init__.py,registration.py} "$plugin_dir/"
+scripts_dir="${HERMES_HOME:-$HOME/.hermes}/scripts"
+install -d -m 700 "$plugin_dir" "$scripts_dir"
+install -m 600 "$source_dir/ada-notifications/"{plugin.yaml,__init__.py,registration.py,scheduling.py} "$plugin_dir/"
+install -m 600 "$source_dir/ada-scheduled-call.py" "$scripts_dir/"
 install -d "$HOME/.local/bin" "$skill_dir"
 install -m 600 "$source_dir/SKILL.md" "$skill_dir/SKILL.md"
 cat > "$HOME/.local/bin/ada-notify" <<'WRAPPER'

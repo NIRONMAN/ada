@@ -22,6 +22,8 @@ def main():
                         help="Send an update, call if unopened after ten minutes, or call immediately")
     parser.add_argument("--message-stdin", action="store_true",
                         help="Use a user-approved message from standard input")
+    parser.add_argument("--installation", help=argparse.SUPPRESS)
+    parser.add_argument("--job-id", help=argparse.SUPPRESS)
     options = parser.parse_args()
     body = sys.stdin.read(501).strip() if options.message_stdin else "You have an update from Hermes Agent."
     if not body or len(body.encode("utf-16-le")) > 1000:
@@ -29,7 +31,7 @@ def main():
 
     config = Path.home() / ".config" / "ada-push"
     try:
-        token = recipient()
+        token = recipient(options.installation)
         if not token or any(character.isspace() for character in token):
             parser.exit(1, "Enable notifications in Ada first.\n")
         firebase_admin.initialize_app(credentials.Certificate(str(config / "service-account.json")))
@@ -45,7 +47,7 @@ def main():
         else:
             message = messaging.Message(
                 token=token,
-                data={"type": "ada_alert", "id": str(uuid4()), "body": body, "priority": options.priority},
+                data={"type": "ada_alert", "id": options.job_id or str(uuid4()), "body": body, "priority": options.priority},
                 android=messaging.AndroidConfig(priority="high", ttl=timedelta(minutes=5)),
             )
         messaging.send(message, dry_run=options.validate_only)

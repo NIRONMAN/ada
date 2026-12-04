@@ -65,11 +65,19 @@ def update(params):
         return {"status": "registered" if changed else "not_registered"}
 
 
-def recipient():
+def registered_installation():
     with database() as connection:
-        row = connection.execute("SELECT token FROM registration WHERE slot = 1").fetchone()
+        row = connection.execute("SELECT installation FROM registration WHERE slot = 1 AND token != ''").fetchone()
+    return row[0] if row else None
+
+
+def recipient(expected_installation=None):
+    with database() as connection:
+        row = connection.execute("SELECT installation, token FROM registration WHERE slot = 1").fetchone()
+    if expected_installation is not None and (row is None or row[0] != expected_installation):
+        return None
     if row is not None:
-        return row[0] or None
+        return row[1] or None
     try:
         return (config_dir() / "registration-token").read_text().strip()
     except FileNotFoundError:

@@ -60,22 +60,28 @@ On a phone with Google Play services, connect Ada to the Hermes Agent WebSocket
 gateway. Ask Hermes Agent to **turn on Ada notifications**, then tap **Enable
 notifications** in the conversation and allow Android permission. The same
 control is available in Settings. Ada sends its Firebase registration over the
-authenticated gateway connection and shows success after Edith saves it. Ada
-syncs changes automatically. Use **Disable notifications** to remove the
-registration before changing or forgetting the connected Hermes server.
+authenticated gateway connection. After Edith confirms enrollment, Ada closes
+the chat card and shows enrollment status in Settings. Use **Disable notifications**
+there to remove the registration before changing or forgetting the connected
+Hermes server.
 [FCM registration guidance](https://firebase.google.com/docs/cloud-messaging/manage-tokens)
 
 ### Ada calls
 
 In Ada Settings, enable notifications and choose **Allow incoming calls**.
 Hermes can send an ordinary notification, ask Ada to call if an update is
-still in the notification tray after ten minutes, or request an immediate call.
+still in the notification tray after ten minutes, or send an immediate or scheduled call.
+Ask for a relative delay, a specific time, or a recurring call. Hermes stores
+the job in its scheduler and can confirm it before the call is due. Use
+`hermes cron list` to see pending jobs. Dispatch follows the gateway's cron
+cadence and its catch-up settings when the gateway resumes after downtime.
 Opening or dismissing the update prevents escalation. Android may delay
 scheduled work under battery restrictions.
 If Ada cannot post an incoming call, it can show a call-unavailable update
 when ordinary notifications are allowed.
 
-Type **call me** or **call me: your message** in Ada for a local demo. Answer
+Choose **Try an Ada call** in Settings for a local demo. With no gateway configured,
+you can also type **call me** or **call me: your message**. Answer
 to hear the message through the earpiece using Android’s offline text-to-speech
 engine. Tap **Speaker** to switch output, **Show message** to read the text, or
 **End call** to close the call.

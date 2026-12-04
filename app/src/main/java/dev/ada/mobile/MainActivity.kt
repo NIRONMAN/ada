@@ -73,7 +73,18 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val chat by viewModels<ChatViewModel> {
         viewModelFactory {
-            initializer { ChatViewModel(AndroidHermesCredentialStore(applicationContext)) }
+            initializer {
+                val enrollment = NotificationEnrollment(applicationContext)
+                val alerts = AdaAlerts(applicationContext)
+                ChatViewModel(AndroidHermesCredentialStore(applicationContext)) {
+                    when {
+                        !NotificationEnrollment.available(applicationContext) -> AdaCallReadiness.UNAVAILABLE
+                        enrollment.status != "registered" || !enrollment.acceptsPush() -> AdaCallReadiness.NOTIFICATIONS_OFF
+                        !alerts.callsEnabled() -> AdaCallReadiness.CALLS_OFF
+                        else -> AdaCallReadiness.READY
+                    }
+                }
+            }
         }
     }
 
@@ -330,7 +341,10 @@ private fun ChatScreen(
 
         state.notificationRequest?.let { request ->
             key(request) {
-                SettingsCard("Notifications") { NotificationEnrollmentControls() }
+                SettingsCard("Notifications") {
+                    NotificationEnrollmentControls(onRegistered = { chat.dismissNotificationRequest(request) })
+                    OutlinedButton(onClick = { chat.dismissNotificationRequest(request) }) { Text("Dismiss") }
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }

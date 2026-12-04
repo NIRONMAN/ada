@@ -7,6 +7,51 @@ import org.junit.Test
 
 class ChatViewModelTest {
     @Test
+    fun delayedCallWithoutNotificationsShowsEnrollmentAndKeepsTheDraft() {
+        val chat = ChatViewModel(MemoryStore()) { AdaCallReadiness.NOTIFICATIONS_OFF }
+        assertNull(chat.connectHermes(endpoint, "test-key"))
+        val request = "Call me and tell me the task list in 30 Sec"
+        chat.editDraft(request)
+
+        chat.send { error("Unexpected local call") }
+
+        assertEquals(request, chat.state.value.draft)
+        assertEquals(Role.ASSISTANT, chat.state.value.messages.last().role)
+        assertEquals("Tap Enable notifications, allow Android permission if prompted, then send your call request again.",
+            chat.state.value.messages.last().text)
+        val card = checkNotNull(chat.state.value.notificationRequest)
+        chat.dismissNotificationRequest("older-request")
+        assertEquals(card, chat.state.value.notificationRequest)
+        chat.dismissNotificationRequest(card)
+        assertNull(chat.state.value.notificationRequest)
+    }
+
+    @Test
+    fun requestingNotificationsAfterEnrollmentDoesNotOpenTheChatCard() {
+        val chat = ChatViewModel(MemoryStore()) { AdaCallReadiness.READY }
+        assertNull(chat.connectHermes(endpoint, "test-key"))
+        chat.editDraft("Turn on Ada notifications.")
+
+        chat.send { error("Unexpected local call") }
+
+        assertEquals("Notifications are already enabled.", chat.state.value.messages.last().text)
+        assertNull(chat.state.value.notificationRequest)
+    }
+
+    @Test
+    fun aPhoneWithNotificationsButWithoutCallPermissionShowsTheCallSetting() {
+        val chat = ChatViewModel(MemoryStore()) { AdaCallReadiness.CALLS_OFF }
+        assertNull(chat.connectHermes(endpoint, "test-key"))
+        chat.editDraft("Call me in 30 seconds")
+
+        chat.send { error("Unexpected local call") }
+
+        assertEquals("In Ada Settings, choose Allow incoming calls, then send your request again.",
+            chat.state.value.messages.last().text)
+        assertNull(chat.state.value.notificationRequest)
+    }
+
+    @Test
     fun callDemoWorksLocallyAndKeepsTheRequestedMessage() {
         val chat = ChatViewModel(MemoryStore())
         chat.editDraft("Call me: The demo starts now.")
