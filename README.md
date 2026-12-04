@@ -12,6 +12,8 @@ Ada is an Android client that lets personal AI assistants act on your phone. Ask
 
 Ada has a native text chat. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
 
+In **Settings → Appearance**, choose **System**, **Light**, or **Dark**. Ada follows Android by default and remembers your choice on this device.
+
 ## Download the APK
 
 Download `Ada.apk` from [the latest GitHub release](https://github.com/NIRONMAN/ada/releases/latest). The signed release supports Android 8.0 or newer and includes Firebase configuration. Switching from an earlier debug APK requires a fresh install and removes Ada’s saved settings. Updates signed with the same release key install in place.

@@ -16,7 +16,6 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -76,7 +75,7 @@ class AdaCallActivity : ComponentActivity() {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
-        enableEdgeToEdge()
+        applyAdaSystemBars(darkTheme = true)
         if (answered) speechStatus = "Playback stopped"
         else lifecycleScope.launch {
             delay(60_000)

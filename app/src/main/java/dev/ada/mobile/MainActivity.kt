@@ -5,10 +5,8 @@ import android.content.ClipboardManager
 import android.os.Bundle
 import android.os.PersistableBundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
@@ -24,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -86,13 +85,28 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createAdaNotificationChannel(this)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, 0xFF280132.toInt()),
-        )
+        val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
-            MaterialTheme(colorScheme = AdaColors, typography = AdaTypography) {
-                AdaScreen(chat) { body -> startActivity(AdaCallActivity.intent(this, body)) }
+            var appearance by remember {
+                val saved = preferences.getString("theme", null)
+                mutableStateOf(AdaAppearance.entries.firstOrNull { it.name == saved } ?: AdaAppearance.SYSTEM)
+            }
+            val darkTheme = when (appearance) {
+                AdaAppearance.SYSTEM -> isSystemInDarkTheme()
+                AdaAppearance.LIGHT -> false
+                AdaAppearance.DARK -> true
+            }
+            LaunchedEffect(darkTheme) { applyAdaSystemBars(darkTheme) }
+            AdaTheme(darkTheme) {
+                AdaScreen(
+                    chat = chat,
+                    appearance = appearance,
+                    onAppearanceChange = { choice ->
+                        appearance = choice
+                        preferences.edit().putString("theme", choice.name).apply()
+                    },
+                    onCallDemo = { body -> startActivity(AdaCallActivity.intent(this, body)) },
+                )
             }
         }
         lifecycleScope.launch {
@@ -107,32 +121,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val AdaColors = lightColorScheme(
-    primary = Color(0xFF60266E),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFEEDAF2),
-    onPrimaryContainer = Color(0xFF32133B),
-    secondary = Color(0xFF844A27),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFDFCB),
-    onSecondaryContainer = Color(0xFF391A07),
-    tertiary = Color(0xFF844A27),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFDFCB),
-    onTertiaryContainer = Color(0xFF391A07),
-    background = Color(0xFFFFFAF7),
-    onBackground = Color(0xFF2A1928),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF2A1928),
-    surfaceVariant = Color(0xFFF5EDF3),
-    onSurfaceVariant = Color(0xFF594651),
-    surfaceTint = Color(0xFF60266E),
-    outline = Color(0xFF86717E),
-    outlineVariant = Color(0xFFD9C5D1),
-)
-
 @Composable
-private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
+private fun AdaScreen(
+    chat: ChatViewModel,
+    appearance: AdaAppearance,
+    onAppearanceChange: (AdaAppearance) -> Unit,
+    onCallDemo: (String) -> Unit,
+) {
     val state by chat.state.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showSettings) { showSettings = false }
@@ -154,8 +149,10 @@ private fun AdaScreen(chat: ChatViewModel, onCallDemo: (String) -> Unit) {
         ) {
             val content = Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 20.dp)
             if (showSettings) {
-                HermesSettings(
+                AdaSettings(
                     modifier = content,
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
                     sending = state.sending,
                     savedEndpoint = state.endpoint,
                     connection = state.connection,
@@ -226,8 +223,8 @@ private fun ConnectionStatusPill(status: HermesConnectionStatus) {
     val (label, tint, background) = when (status) {
         HermesConnectionStatus.NOT_CONFIGURED -> Triple("Set up a connection", colors.onSurfaceVariant, colors.surfaceVariant)
         HermesConnectionStatus.UNVERIFIED -> Triple("Connection unconfirmed", colors.onSurfaceVariant, colors.surfaceVariant)
-        HermesConnectionStatus.CHECKING -> Triple("Connecting", colors.primary, colors.primaryContainer)
-        HermesConnectionStatus.CONNECTED -> Triple("Connected", Color(0xFF175B38), Color(0xFFDEF3E6))
+        HermesConnectionStatus.CHECKING -> Triple("Connecting", colors.onPrimaryContainer, colors.primaryContainer)
+        HermesConnectionStatus.CONNECTED -> Triple("Connected", colors.onTertiaryContainer, colors.tertiaryContainer)
         HermesConnectionStatus.CHECK_FAILED -> Triple("Connection unconfirmed", colors.onErrorContainer, colors.errorContainer)
         HermesConnectionStatus.TOKEN_REJECTED -> Triple("Token rejected", colors.onErrorContainer, colors.errorContainer)
     }
@@ -532,9 +529,12 @@ private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> U
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HermesSettings(
+private fun AdaSettings(
     modifier: Modifier,
+    appearance: AdaAppearance,
+    onAppearanceChange: (AdaAppearance) -> Unit,
     sending: Boolean,
     savedEndpoint: String?,
     connection: HermesConnectionStatus,
@@ -557,6 +557,25 @@ private fun HermesSettings(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        SettingsCard("Appearance") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                AdaAppearance.entries.forEachIndexed { index, choice ->
+                    SegmentedButton(
+                        selected = appearance == choice,
+                        onClick = { onAppearanceChange(choice) },
+                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primary,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                            activeBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        icon = {},
+                    ) {
+                        Text(choice.label)
+                    }
+                }
+            }
+        }
         SettingsCard("Hermes connection") {
             ConnectionStatusPill(connection)
             Text(
