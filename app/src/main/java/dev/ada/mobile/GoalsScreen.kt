@@ -3,7 +3,6 @@ package dev.ada.mobile
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -113,13 +112,7 @@ internal fun GoalsScreen(modifier: Modifier) {
             Text("Daily screen-time limit reached.")
         }
         if (!usageAllowed) {
-            TextButton(onClick = {
-                try {
-                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    feedback = "Usage Access settings are unavailable on this device."
-                }
-            }) { Text("Open Android Usage Access") }
+            Text("Usage Access is off. You can restore it in Android Settings.")
         }
         OutlinedTextField(limit, { limit = it.take(3) }, label = { Text("Daily limit in minutes") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))

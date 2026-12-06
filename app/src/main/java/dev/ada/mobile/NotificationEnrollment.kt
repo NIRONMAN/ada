@@ -1,6 +1,5 @@
 package dev.ada.mobile
 
-import android.app.NotificationManager
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -143,7 +142,7 @@ internal class NotificationEnrollment(context: Context) {
         }
     }
 
-    private fun allowed() = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    private fun allowed() = app.notificationsAllowed()
 
     private fun connection() = runCatching { AndroidHermesCredentialStore(app).load() }.getOrNull()
         ?.takeUnless { it.endpoint.startsWith("https://") && it.endpoint.endsWith("/v1/chat/completions") }

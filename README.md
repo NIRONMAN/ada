@@ -54,6 +54,12 @@ See [AGENTS.md](AGENTS.md) for the project’s engineering and competition workf
 
 ## Push notifications
 
+Before opening chat, Ada asks for Android notification access, Usage Access for
+Goals, and full-screen call alert access on Android 14 or later. Allow the
+applicable access and tap **Continue**. People who completed setup before Usage
+Access was added see the updated setup once. Later changes to these grants are
+managed in Android Settings.
+
 Ada can receive Firebase Cloud Messaging (FCM) notification messages. Configure a
 Firebase Android app with package `dev.ada.mobile`, place its
 `google-services.json` in `app/`, and rebuild. Builds without this file still
@@ -62,8 +68,8 @@ support chat and show Firebase as unavailable. The config file is Git-ignored.
 
 On a phone with Google Play services, connect Ada to the Hermes Agent WebSocket
 gateway. Ask Hermes Agent to **turn on Ada notifications**, then tap **Enable
-notifications** in the conversation and allow Android permission. The same
-control is available in Settings. Ada sends its Firebase registration over the
+notifications** in the conversation. The same control is available in Settings.
+Ada sends its Firebase registration over the
 authenticated gateway connection. After Edith confirms enrollment, Ada closes
 the chat card and shows enrollment status in Settings. Use **Disable notifications**
 there to remove the registration before changing or forgetting the connected
@@ -73,8 +79,9 @@ Hermes server.
 ### Ada Goals
 
 Open **Goals** to set a daily limit across selected apps and a daily job
-application target. Grant **Usage Access** from Goals if you want Ada to read
-Android foreground events. **Log application** records a manual check-in.
+application target. Ada requests **Usage Access** during the initial Android
+permission setup so it can read foreground events for Goals. **Log application**
+records a manual check-in.
 **Show last 7 days** displays the phone’s recap using Android’s available usage
 history and local check-ins.
 
