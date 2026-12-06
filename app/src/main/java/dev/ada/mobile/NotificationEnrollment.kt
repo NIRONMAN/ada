@@ -56,6 +56,9 @@ internal class NotificationEnrollment(context: Context) {
             preferences.getString("operation", null) in listOf("enable", "refresh") &&
             connection()?.identity() == preferences.getString("connection", null)
 
+    fun coachingInstallation(): String? =
+        if (acceptsPush() && status == "registered") preferences.getString("installation", null) else null
+
     fun reconcile() {
         if (!allowed() && preferences.getString("operation", null) in listOf("enable", "refresh")) {
             disable()

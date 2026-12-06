@@ -84,12 +84,18 @@ internal class HermesGatewayAssistant(
         return connection ?: Connection().also { connection = it }
     }
 
-    suspend fun updateNotificationRegistration(params: JSONObject): String {
+    suspend fun updateNotificationRegistration(params: JSONObject): String =
+        notificationRpc("registration", params).getString("status")
+
+    suspend fun updateGoals(params: JSONObject): String =
+        notificationRpc("goals", params).getString("status")
+
+    private suspend fun notificationRpc(method: String, params: JSONObject): JSONObject {
         val control = Connection()
         try {
             return withTimeoutOrNull(20_000) {
-                control.rpc("plugin.ada-notifications.registration", params).getString("status")
-            } ?: throw IOException("Hermes registration timed out")
+                control.rpc("plugin.ada-notifications.$method", params)
+            } ?: throw IOException("Hermes notification request timed out")
         } finally {
             control.close()
         }

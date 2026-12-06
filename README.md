@@ -70,6 +70,37 @@ there to remove the registration before changing or forgetting the connected
 Hermes server.
 [FCM registration guidance](https://firebase.google.com/docs/cloud-messaging/manage-tokens)
 
+### Ada Goals
+
+Open **Goals** to set a daily limit across selected apps and a daily job
+application target. Grant **Usage Access** from Goals if you want Ada to read
+Android foreground events. **Log application** records a manual check-in.
+**Show last 7 days** displays the phone’s recap using Android’s available usage
+history and local check-ins.
+
+With Ada notifications enrolled on the authenticated Hermes gateway, choose
+**Share with Hermes** to enable coaching. Ada sends today’s total minutes across
+the selected apps, check-in count, targets and local time zone. Usage events,
+app names and the selected video stay on the phone. Hermes stores one summary
+per day and removes summaries older than 14 days during coaching checks. **Pause sharing** stops new uploads and local
+delivery. **Delete Hermes goal data** requests deletion from the original
+gateway. Do this before switching connections if you want confirmation from that
+gateway. The deletion covers the plugin’s stored summaries. If you discuss a
+recap in chat, manage the chat transcript separately.
+
+Threshold checks run when Ada syncs, including during periodic Android work.
+Hermes cron checks for an application reminder around 5 pm and a recap around
+8 pm in the phone’s local time. Sunday’s recap covers the last seven days.
+Ask Hermes for a daily or weekly Goals recap any time. Android and Hermes can
+delay checks and delivery. Ada suppresses coaching during 10 pm–8 am quiet
+hours and while **Snooze for one hour** is active. Use **Choose motivational
+clip** to pick a local video. **Play motivational clip** on a coaching
+notification opens the full-screen player when tapped.
+
+For an existing Hermes deployment, rerun the installer below and restart the
+gateway so it loads the updated plugin. The first successful share registers
+the recurring **Ada goal recaps** job. Validate it with `hermes cron list`.
+
 ### Ada calls
 
 In Ada Settings, enable notifications and choose **Allow incoming calls**.

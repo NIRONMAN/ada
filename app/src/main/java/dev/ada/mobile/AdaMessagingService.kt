@@ -26,6 +26,10 @@ class AdaMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        if (message.data["type"] == "ada_coaching") {
+            GoalNotifications(this).receive(message.data)
+            return
+        }
         if (message.data["type"] == "ada_alert") {
             val id = AdaAlerts.messageId(message.data["id"]) ?: return
             val body = message.data["body"]?.trim()?.takeIf { it.isNotEmpty() && it.length <= 500 } ?: return

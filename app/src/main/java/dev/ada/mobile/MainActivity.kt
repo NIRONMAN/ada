@@ -72,6 +72,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var goalOpenRequest by mutableStateOf(0)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == GoalNotifications.OPEN_GOALS) goalOpenRequest++
+    }
+
     private val chat by viewModels<ChatViewModel> {
         viewModelFactory {
             initializer {
@@ -92,11 +99,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         NotificationEnrollment(this).reconcile()
+        GoalSharing(this).enqueue(keepExisting = true)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createAdaNotificationChannel(this)
+        if (intent.action == GoalNotifications.OPEN_GOALS) goalOpenRequest++
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
             var appearance by remember {
@@ -112,6 +121,7 @@ class MainActivity : ComponentActivity() {
             AdaTheme(darkTheme) {
                 AdaScreen(
                     chat = chat,
+                    goalOpenRequest = goalOpenRequest,
                     appearance = appearance,
                     onAppearanceChange = { choice ->
                         appearance = choice
@@ -136,6 +146,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AdaScreen(
     chat: ChatViewModel,
+    goalOpenRequest: Int,
     appearance: AdaAppearance,
     onAppearanceChange: (AdaAppearance) -> Unit,
     onCallDemo: (String) -> Unit,
@@ -143,7 +154,16 @@ private fun AdaScreen(
     val state by chat.state.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChats by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showSettings || showChats) {
+    var showGoals by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(goalOpenRequest) {
+        if (goalOpenRequest > 0) {
+            showGoals = true
+            showSettings = false
+            showChats = false
+        }
+    }
+    BackHandler(enabled = showSettings || showChats || showGoals) {
+        showGoals = false
         showSettings = false
         showChats = false
     }
@@ -155,13 +175,19 @@ private fun AdaScreen(
             AdaHeader(
                 showSettings = showSettings,
                 showChats = showChats,
+                showGoals = showGoals,
                 title = state.sessions.firstOrNull { it.id == state.sessionId }?.title ?: "Ada",
                 chatsEnabled = state.endpoint != null && !state.sending,
                 connection = state.connection,
                 onNavigate = {
-                    if (showChats) showChats = false else showSettings = !showSettings
+                    when {
+                        showGoals -> showGoals = false
+                        showChats -> showChats = false
+                        else -> showSettings = !showSettings
+                    }
                 },
                 onChats = { showChats = true },
+                onGoals = { showGoals = true },
             )
         },
     ) { padding ->
@@ -170,7 +196,9 @@ private fun AdaScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             val content = Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 20.dp)
-            if (showSettings) {
+            if (showGoals) {
+                GoalsScreen(modifier = content)
+            } else if (showSettings) {
                 AdaSettings(
                     modifier = content,
                     appearance = appearance,
@@ -212,13 +240,15 @@ private fun AdaScreen(
 private fun AdaHeader(
     showSettings: Boolean,
     showChats: Boolean,
+    showGoals: Boolean,
     title: String,
     chatsEnabled: Boolean,
     connection: HermesConnectionStatus,
     onNavigate: () -> Unit,
     onChats: () -> Unit,
+    onGoals: () -> Unit,
 ) {
-    val inChat = !showSettings && !showChats
+    val inChat = !showSettings && !showChats && !showGoals
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -238,7 +268,12 @@ private fun AdaHeader(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (showSettings) "Settings" else if (showChats) "Chats" else title,
+                            when {
+                                showGoals -> "Goals"
+                                showSettings -> "Settings"
+                                showChats -> "Chats"
+                                else -> title
+                            },
                             modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
@@ -249,6 +284,7 @@ private fun AdaHeader(
                         }
                     }
                     if (inChat) {
+                        TextButton(onClick = onGoals) { Text("Goals") }
                         TextButton(onClick = onChats, enabled = chatsEnabled) { Text("Chats") }
                         FilledTonalIconButton(onClick = onNavigate) {
                             Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")

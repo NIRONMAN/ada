@@ -13,9 +13,11 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 plugin = importlib.import_module("ada-notifications")
 registration = importlib.import_module("ada-notifications.registration")
+goals = importlib.import_module("ada-notifications.goals")
 
 FIREBASE_FIXTURE = """
 from pathlib import Path
@@ -47,12 +49,13 @@ class GatewayContext:
     def __init__(self):
         self.tools = {}
         self.events = []
+        self.rpcs = {}
 
     def register_tool(self, **tool):
         self.tools[tool["name"]] = tool["handler"]
 
-    def register_rpc(self, *_args):
-        pass
+    def register_rpc(self, name, handler):
+        self.rpcs[name] = handler
 
     def emit_to_session(self, *event):
         self.events.append(event)
@@ -80,6 +83,8 @@ class CallTests(unittest.TestCase):
         self.profile = Path(home.name) / ".hermes"
         (self.profile / "scripts").mkdir(parents=True)
         shutil.copyfile(Path(__file__).with_name("ada-scheduled-call.py"), self.profile / "scripts/ada-scheduled-call.py")
+        shutil.copyfile(Path(__file__).with_name("ada-goal-recaps.py"), self.profile / "scripts/ada-goal-recaps.py")
+        shutil.copyfile(Path(goals.__file__), self.config / "goals.py")
         self.job = None
         cron = ModuleType("cron")
         jobs = ModuleType("cron.jobs")
@@ -170,6 +175,87 @@ class CallTests(unittest.TestCase):
         self.assertEqual(self.call(delay_seconds=-1)["status"], "invalid_delay")
         self.assertEqual(self.call(delay_seconds=30, schedule="in 1h")["status"], "invalid_schedule")
         self.assertEqual(self.call(message="x" * 501)["status"], "invalid_message")
+        self.assertIsNone(self.job)
+
+
+    def goal_summary(self, installation):
+        now = datetime.now(timezone.utc)
+        zone = f"Etc/GMT{now.hour - 12:+d}" if now.hour != 12 else "UTC"
+        return {"operation": "share", "installation": installation, "session": str(uuid4()), "generation": 1,
+                "zone": zone, "date": now.astimezone(ZoneInfo(zone)).date().isoformat(),
+                "usage_minutes": 61, "applications": 1, "limit": 60, "target": 2, "threshold": True}
+
+    def test_coaching_reuses_enrollment_and_deduplicates_threshold(self):
+        installation = self.enroll()
+        params = self.goal_summary(installation)
+        update = self.gateway.rpcs["goals"]
+        self.assertEqual(update(params)["status"], "shared")
+        delivery = json.loads(self.sent.read_text())
+        self.assertEqual(delivery["token"], "fixture-phone")
+        self.assertEqual(delivery["data"]["type"], "ada_coaching")
+        self.assertEqual(delivery["data"]["kind"], "threshold")
+        self.assertEqual(delivery["data"]["session"], params["session"])
+        self.assertLessEqual(int(delivery["data"]["expires"]) - int(datetime.now(timezone.utc).timestamp()), 900)
+        self.assertTrue(self.job["no_agent"])
+        self.assertEqual(self.job["script"], "ada-goal-recaps.py")
+        self.sent.unlink()
+        self.assertEqual(update(params)["status"], "shared")
+        self.assertFalse(self.sent.exists())
+        recap = json.loads(self.gateway.tools["read_ada_goal_recap"]({"days": 1}))
+        self.assertIn("1 application logged", recap["recap"])
+
+    def test_pause_delete_and_stale_replay(self):
+        installation = self.enroll()
+        params = dict(self.goal_summary(installation), threshold=False)
+        update = self.gateway.rpcs["goals"]
+        self.assertEqual(update(params)["status"], "shared")
+        self.assertEqual(update(dict(params, operation="pause", generation=2, session=str(uuid4())))["status"], "paused")
+        self.assertEqual(json.loads(goals.read_recap({}))["status"], "no_shared_goals")
+        self.assertEqual(update(params)["status"], "stale")
+        self.assertFalse(self.sent.exists())
+        self.assertEqual(update(dict(params, operation="delete", generation=3, session=str(uuid4())))["status"], "deleted")
+        with registration.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_day").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM goal_delivery").fetchone()[0], 0)
+        self.assertEqual(update(params)["status"], "stale")
+
+    def test_recap_weekly_window_and_stale_enrollment(self):
+        installation = self.enroll()
+        now = datetime(2026, 12, 6, 20, 15, tzinfo=timezone.utc)
+        params = dict(self.goal_summary(installation), zone="UTC", date="2026-12-06", threshold=False)
+        with patch.object(goals, "datetime") as clock:
+            clock.now.return_value = now
+            self.assertEqual(goals.update_goals(params)["status"], "shared")
+        with patch.object(goals, "_deliver") as send:
+            goals.send_recaps(now - timedelta(hours=1))
+            send.assert_not_called()
+            goals.send_recaps(now - timedelta(hours=3))
+            self.assertEqual(send.call_args.args[3], "reminder")
+            send.reset_mock()
+            goals.send_recaps(now)
+            args = send.call_args.args
+            self.assertEqual((args[0], args[1], args[3]), (installation, params["session"], "weekly"))
+            self.assertIn("61 selected-app minutes", args[4])
+            send.reset_mock()
+            self.enroll("new-phone")
+            goals.send_recaps(now)
+            send.assert_not_called()
+
+    def test_expired_threshold_does_not_get_a_new_delivery_window(self):
+        installation = self.enroll()
+        params = self.goal_summary(installation)
+        self.assertEqual(goals.update_goals(dict(params, threshold=False))["status"], "shared")
+        stamp = int(datetime.now(timezone.utc).timestamp())
+        with registration.database() as db:
+            db.execute("INSERT INTO goal_delivery VALUES (?, ?, ?, ?, ?, 0, ?)",
+                       (installation, params["date"], "threshold", str(uuid4()), stamp - 1, stamp - 901))
+        self.assertEqual(goals.update_goals(params)["status"], "shared")
+        self.assertFalse(self.sent.exists())
+
+    def test_unregistered_phone_cannot_share(self):
+        result = goals.update_goals(self.goal_summary(str(uuid4())))
+        self.assertEqual(result["status"], "not_registered")
+        self.assertFalse(self.sent.exists())
         self.assertIsNone(self.job)
 
 

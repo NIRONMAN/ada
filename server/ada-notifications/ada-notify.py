@@ -4,7 +4,7 @@
 import argparse
 import sqlite3
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +24,10 @@ def main():
                         help="Use a user-approved message from standard input")
     parser.add_argument("--installation", help=argparse.SUPPRESS)
     parser.add_argument("--job-id", help=argparse.SUPPRESS)
+    parser.add_argument("--coaching", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--session", help=argparse.SUPPRESS)
+    parser.add_argument("--expires", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--kind", choices=("threshold", "reminder", "daily", "weekly"), help=argparse.SUPPRESS)
     options = parser.parse_args()
     body = sys.stdin.read(501).strip() if options.message_stdin else "You have an update from Hermes Agent."
     if not body or len(body.encode("utf-16-le")) > 1000:
@@ -35,7 +39,17 @@ def main():
         if not token or any(character.isspace() for character in token):
             parser.exit(1, "Enable notifications in Ada first.\n")
         firebase_admin.initialize_app(credentials.Certificate(str(config / "service-account.json")))
-        if options.priority == "notification":
+        if options.coaching:
+            remaining = (options.expires or 0) - int(datetime.now(timezone.utc).timestamp())
+            if not (0 < remaining <= 900 and options.session and options.job_id and options.kind):
+                parser.exit(1, "Coaching delivery has expired or is incomplete.\n")
+            message = messaging.Message(
+                token=token,
+                data={"type": "ada_coaching", "id": options.job_id, "session": options.session,
+                      "expires": str(options.expires), "kind": options.kind, "body": body},
+                android=messaging.AndroidConfig(priority="high", ttl=timedelta(seconds=remaining)),
+            )
+        elif options.priority == "notification":
             message = messaging.Message(
                 token=token,
                 notification=messaging.Notification(title="Ada", body=body),

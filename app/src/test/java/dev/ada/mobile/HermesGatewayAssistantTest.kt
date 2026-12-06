@@ -166,6 +166,17 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
+    fun sendsGoalSummariesThroughAuthenticatedRpcWithoutSubmittingAChatPrompt() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add) { assistant, server ->
+            val params = JSONObject().put("operation", "share").put("applications", 2)
+            assertEquals("shared", runBlocking { assistant.updateGoals(params) })
+            assertEquals(listOf("plugin.ada-notifications.goals"), methods)
+            assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization"))
+        }
+    }
+
+    @Test
     fun verifiesASlowGatewayWithoutCreatingAChatSession() {
         val methods = mutableListOf<String>()
         withGateway(billingError = false, onMethod = methods::add, upgradeDelaySeconds = 9) { assistant, server ->
@@ -251,6 +262,10 @@ class HermesGatewayAssistantTest {
                         webSocket.send(JSONObject().put("jsonrpc", "2.0").put("id", id)
                             .put("error", JSONObject().put("code", 404)).toString())
                     }
+                }
+                "plugin.ada-notifications.goals" -> {
+                    check(request.getJSONObject("params").getInt("applications") == 2)
+                    webSocket.send(response(id, JSONObject().put("status", "shared")))
                 }
                 "plugin.ada-notifications.registration" -> {
                     if (request.getJSONObject("params").optString("token") == "fixture-token") {

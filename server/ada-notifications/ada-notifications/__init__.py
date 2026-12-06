@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 from uuid import uuid4
 
+from .goals import read_recap, update_goals
 from .registration import config_dir, registered_installation, update
 from .scheduling import schedule_call
 
@@ -80,6 +81,18 @@ def register(ctx):
         handler=show_button,
     )
     ctx.register_rpc("registration", registration)
+    ctx.register_rpc("goals", lambda params, **_kwargs: update_goals(params))
+    ctx.register_tool(
+        name="read_ada_goal_recap", toolset="ada-notifications",
+        description="Read the enrolled phone’s shared goal recap when the user explicitly asks.",
+        schema={
+            "name": "read_ada_goal_recap",
+            "description": "Read selected-app minutes and self-reported application counts. Use only on explicit request.",
+            "parameters": {"type": "object", "properties": {"days": {"type": "integer", "enum": [1, 7]}},
+                           "additionalProperties": False},
+        },
+        handler=lambda args, **_kwargs: read_recap(args),
+    )
     ctx.register_tool(
         name="send_ada_call",
         toolset="ada-notifications",

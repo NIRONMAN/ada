@@ -31,3 +31,10 @@ unrelated conversation and secrets out of the alert.
 If Firebase accepts the request, report acceptance. Delivery, ringing and
 playback happen on the phone. If the command fails, report its error. Keep the
 sender credential and registration token private.
+
+
+When the user explicitly asks for their daily or weekly Ada Goals recap, use
+`read_ada_goal_recap` with `days: 1` or `days: 7`. If the phone is not sharing
+goal summaries, direct them to **Goals → Share with Hermes** in Ada. Describe
+the application count as user-logged check-ins. Keep app usage separate from
+goal completion.
