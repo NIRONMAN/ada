@@ -1,0 +1,195 @@
+package dev.ada.mobile
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+
+internal enum class NotificationPermissionAction { REQUEST, SETTINGS }
+
+internal data class OnboardingPermissions(
+    private val sdk: Int,
+    val notificationsAllowed: Boolean,
+    val fullScreenAllowed: Boolean,
+    private val notificationRequested: Boolean,
+    private val showNotificationRationale: Boolean,
+) {
+    val requiresFullScreenAccess get() = sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val canContinue get() = notificationsAllowed && (!requiresFullScreenAccess || fullScreenAllowed)
+    val notificationAction get() = when {
+        notificationsAllowed -> null
+        sdk < Build.VERSION_CODES.TIRAMISU -> NotificationPermissionAction.SETTINGS
+        !notificationRequested || showNotificationRationale -> NotificationPermissionAction.REQUEST
+        else -> NotificationPermissionAction.SETTINGS
+    }
+    val showNotificationSettingsShortcut get() =
+        notificationRequested && notificationAction == NotificationPermissionAction.REQUEST
+}
+
+internal fun Context.notificationsAllowed() =
+    getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+internal fun Context.openAdaPermissionSettings(action: String): Boolean {
+    val packageUri = Uri.fromParts("package", packageName, null)
+    val destination = Intent(action).apply {
+        if (action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            data = packageUri
+        }
+    }
+    return try {
+        startActivity(destination)
+        true
+    } catch (_: ActivityNotFoundException) {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+}
+
+@Composable
+internal fun PermissionOnboarding(
+    activity: ComponentActivity,
+    preferences: SharedPreferences,
+    onContinue: () -> Unit,
+) {
+    val alerts = remember(activity) { AdaAlerts(activity) }
+    fun readPermissions() = OnboardingPermissions(
+        sdk = Build.VERSION.SDK_INT,
+        notificationsAllowed = activity.notificationsAllowed(),
+        fullScreenAllowed = alerts.fullScreenAllowed(),
+        notificationRequested = preferences.getBoolean("notifications_requested", false),
+        showNotificationRationale = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS),
+    )
+
+    var permissions by remember { mutableStateOf(readPermissions()) }
+    var settingsError by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissions = readPermissions()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        permissions = readPermissions()
+    }
+    fun openSettings(action: String) {
+        settingsError = !activity.openAdaPermissionSettings(action)
+    }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                AdaMark(64.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Set up Ada",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                    Text("Allow these Android permissions to continue. You can set up Hermes and incoming calls in Ada Settings.")
+                }
+                PermissionCard(
+                    title = "Notifications",
+                    description = "Let Ada show Hermes updates and incoming call alerts.",
+                    allowed = permissions.notificationsAllowed,
+                ) {
+                    when (permissions.notificationAction) {
+                        NotificationPermissionAction.REQUEST -> OutlinedButton(onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                settingsError = false
+                                preferences.edit().putBoolean("notifications_requested", true).apply()
+                                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }) { Text("Allow notifications") }
+                        NotificationPermissionAction.SETTINGS -> OutlinedButton(onClick = {
+                            openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        }) { Text("Open Android notification settings") }
+                        null -> Unit
+                    }
+                    if (permissions.showNotificationSettingsShortcut) {
+                        TextButton(onClick = { openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS) }) {
+                            Text("Open Android notification settings")
+                        }
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    PermissionCard(
+                        title = "Full-screen call alerts",
+                        description = "Let Ada show incoming calls over the lock screen.",
+                        allowed = permissions.fullScreenAllowed,
+                    ) {
+                        if (!permissions.fullScreenAllowed) {
+                            OutlinedButton(onClick = { openSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }) {
+                                Text("Open full-screen alert settings")
+                            }
+                        }
+                    }
+                }
+                if (settingsError) {
+                    Text(
+                        "Android Settings couldn’t open. Find Ada in Android Settings and allow the required access.",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Button(
+                    onClick = {
+                        permissions = readPermissions()
+                        if (permissions.canContinue) onContinue()
+                    },
+                    enabled = permissions.canContinue,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Continue") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionCard(title: String, description: String, allowed: Boolean, actions: @Composable () -> Unit) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text(description)
+            Text(
+                if (allowed) "Allowed" else "Required",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            actions()
+        }
+    }
+}

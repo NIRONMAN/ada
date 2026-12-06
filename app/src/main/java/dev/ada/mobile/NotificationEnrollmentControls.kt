@@ -1,12 +1,8 @@
 package dev.ada.mobile
 
-import android.Manifest
-import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -23,27 +19,35 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
     val context = LocalContext.current
     val enrollment = remember(context) { NotificationEnrollment(context) }
     var localStatus by remember { mutableStateOf<String?>(null) }
-    var openSettings by remember { mutableStateOf(false) }
+    var notificationsAllowed by remember { mutableStateOf(context.notificationsAllowed()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notificationsAllowed = context.notificationsAllowed()
+        localStatus = null
+    }
     val work by remember(enrollment) { enrollment.updates }.collectAsState(initial = emptyList())
     val status = remember(work) { enrollment.status }
-    val canReceive = status == "registered" && enrollment.acceptsPush()
+    val canReceive = notificationsAllowed && status == "registered" && enrollment.acceptsPush()
     LaunchedEffect(canReceive) {
         if (canReceive) onRegistered?.invoke()
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            if (!enrollment.enable()) localStatus = "Connect to the Hermes Agent gateway first."
-        } else {
-            localStatus = "Notifications are off. Allow them in Android Settings."
-            openSettings = true
-        }
+    Text(
+        if (notificationsAllowed) "Android notifications allowed." else "Android notifications are off.",
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    if (!notificationsAllowed) {
+        OutlinedButton(onClick = {
+            if (!context.openAdaPermissionSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
+                localStatus = "Find Ada in Android Settings to allow notifications."
+            }
+        }) { Text("Open Android notification settings") }
     }
     if (!NotificationEnrollment.available(context)) {
+        localStatus?.let { Text(it) }
         Text("Firebase is unavailable in this build.")
         return
     }
     val message = localStatus ?: when (status) {
-        "registered" -> if (canReceive) "Notifications enabled." else "Allow notifications in Android Settings to receive updates."
+        "registered" -> if (canReceive) "Hermes notifications enabled." else "Allow notifications in Android Settings to receive updates."
         "pending" -> "Registering with Hermes Agent. Ada will retry if the server is unreachable."
         "disabling" -> "Removing this phone’s registration."
         "disabled" -> "Notifications disabled."
@@ -58,21 +62,10 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
     }
     if (canReceive || status == "pending") {
         OutlinedButton(onClick = { localStatus = null; enrollment.disable() }) { Text("Disable notifications") }
-    } else if (status != "disabling") {
+    } else if (status != "disabling" && notificationsAllowed) {
         OutlinedButton(onClick = {
-            localStatus = null
-            val manager = context.getSystemService(NotificationManager::class.java)
-            if (manager.areNotificationsEnabled()) {
-                if (!enrollment.enable()) localStatus = "Connect to the Hermes Agent gateway first."
-            } else if (Build.VERSION.SDK_INT >= 33 && !openSettings) {
-                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                context.startActivity(
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                )
-            }
-        }) { Text(if (openSettings) "Open Android notification settings" else "Enable notifications") }
+            localStatus = if (enrollment.enable()) null else "Connect to the Hermes Agent gateway first."
+        }) { Text("Enable notifications") }
     }
 }
 
@@ -95,8 +88,7 @@ internal fun CallSettings(onCallDemo: (String) -> Unit) {
     if (enabled && !fullScreen && Build.VERSION.SDK_INT >= 34) {
         Text("Allow full-screen alerts to show incoming calls over the lock screen.")
         OutlinedButton(onClick = {
-            context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
-                .setData(android.net.Uri.parse("package:${context.packageName}")))
+            context.openAdaPermissionSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
         }) { Text("Open full-screen alert settings") }
     }
     if (enabled && channelNeedsAttention) {

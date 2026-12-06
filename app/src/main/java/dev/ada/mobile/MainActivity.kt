@@ -61,7 +61,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -69,7 +68,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val chat by viewModels<ChatViewModel> {
@@ -89,16 +87,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        NotificationEnrollment(this).reconcile()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createAdaNotificationChannel(this)
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
+        val onboarding = getSharedPreferences("permission_onboarding", MODE_PRIVATE)
         setContent {
+            var onboardingComplete by remember { mutableStateOf(onboarding.getBoolean("complete", false)) }
             var appearance by remember {
                 val saved = preferences.getString("theme", null)
                 mutableStateOf(AdaAppearance.entries.firstOrNull { it.name == saved } ?: AdaAppearance.SYSTEM)
@@ -110,23 +105,31 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(darkTheme) { applyAdaSystemBars(darkTheme) }
             AdaTheme(darkTheme) {
-                AdaScreen(
-                    chat = chat,
-                    appearance = appearance,
-                    onAppearanceChange = { choice ->
-                        appearance = choice
-                        preferences.edit().putString("theme", choice.name).apply()
-                    },
-                    onCallDemo = { body -> startActivity(AdaCallActivity.intent(this, body)) },
-                )
-            }
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                chat.checkHermes()
-                while (true) {
-                    delay(30_000)
-                    chat.checkHermes(showProgress = false)
+                if (onboardingComplete) {
+                    AdaScreen(
+                        chat = chat,
+                        appearance = appearance,
+                        onAppearanceChange = { choice ->
+                            appearance = choice
+                            preferences.edit().putString("theme", choice.name).apply()
+                        },
+                        onCallDemo = { body -> startActivity(AdaCallActivity.intent(this, body)) },
+                    )
+                    LaunchedEffect(Unit) {
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            NotificationEnrollment(this@MainActivity).reconcile()
+                            chat.checkHermes()
+                            while (true) {
+                                delay(30_000)
+                                chat.checkHermes(showProgress = false)
+                            }
+                        }
+                    }
+                } else {
+                    PermissionOnboarding(this, onboarding) {
+                        onboarding.edit().putBoolean("complete", true).apply()
+                        onboardingComplete = true
+                    }
                 }
             }
         }
@@ -289,7 +292,7 @@ private fun ConnectionStatusPill(status: HermesConnectionStatus) {
 }
 
 @Composable
-private fun AdaMark(size: Dp) {
+internal fun AdaMark(size: Dp) {
     Surface(shape = RoundedCornerShape(28), color = colorResource(R.color.ada_plum)) {
         Image(painterResource(R.drawable.ada_logo), contentDescription = null, modifier = Modifier.size(size))
     }

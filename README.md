@@ -54,6 +54,12 @@ See [AGENTS.md](AGENTS.md) for the project’s engineering and competition workf
 
 ## Push notifications
 
+On first launch, Ada checks Android notification access and, on Android 14 or
+later, full-screen call alert access. Allow the requested access and tap
+**Continue**. Android 13 and later can show a notifications permission prompt.
+On older versions, notifications are normally already allowed, and Ada links
+to Android Settings if they were turned off.
+
 Ada can receive Firebase Cloud Messaging (FCM) notification messages. Configure a
 Firebase Android app with package `dev.ada.mobile`, place its
 `google-services.json` in `app/`, and rebuild. Builds without this file still
@@ -62,8 +68,8 @@ support chat and show Firebase as unavailable. The config file is Git-ignored.
 
 On a phone with Google Play services, connect Ada to the Hermes Agent WebSocket
 gateway. Ask Hermes Agent to **turn on Ada notifications**, then tap **Enable
-notifications** in the conversation and allow Android permission. The same
-control is available in Settings. Ada sends its Firebase registration over the
+notifications** in the conversation. The same control is available in Settings.
+Ada sends its Firebase registration over the
 authenticated gateway connection. After Edith confirms enrollment, Ada closes
 the chat card and shows enrollment status in Settings. Use **Disable notifications**
 there to remove the registration before changing or forgetting the connected
