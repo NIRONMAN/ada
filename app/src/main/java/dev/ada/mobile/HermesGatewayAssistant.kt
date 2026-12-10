@@ -167,7 +167,9 @@ internal class HermesGatewayAssistant(
         }
 
         suspend fun prompt(session: String, text: String, onAccepted: () -> Unit): String {
-            val id = submit("prompt.submit", JSONObject().put("session_id", session).put("text", text))
+            // TUI RPC takes prompt text. Scope the identity to this Ada turn, including in resumed chats.
+            val params = JSONObject().put("session_id", session).put("text", "$text\n\n$ADA_IDENTITY")
+            val id = submit("prompt.submit", params)
             var receipt: JSONObject? = null
             var completion: JSONObject? = null
             while (true) {

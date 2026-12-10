@@ -87,6 +87,29 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
+    fun suppliesTheAdaIdentityToNewAndPreviouslySavedChats() {
+        val methods = mutableListOf<String>()
+        withGateway(billingError = false, onMethod = methods::add) { assistant, _ ->
+            val question = listOf(Message(Role.USER, "What is your name?"))
+            runBlocking {
+                assertEquals("Ada", assistant.reply(question))
+                assertEquals("Ada", assistant.reply(question))
+                val resumedReply = assistant.replyInSession(
+                    question,
+                    savedId = "stored-legacy",
+                    onSession = { error("Replaced saved session") },
+                    onAccepted = {},
+                )
+                assertEquals("Ada", resumedReply)
+            }
+            assertEquals(
+                listOf("session.create", "prompt.submit", "prompt.submit", "session.resume", "prompt.submit"),
+                methods,
+            )
+        }
+    }
+
+    @Test
     fun switchesBetweenSavedSessionsWithoutCreatingAReplacement() {
         val promptSessions = mutableListOf<String>()
         withGateway(billingError = false, onPrompt = { promptSessions.add(it) }) { assistant, server ->
@@ -254,9 +277,11 @@ class HermesGatewayAssistantTest {
                         .put("stored_session_id", "stored-$session")))
                 }
                 "session.resume" -> {
-                    val session = request.getJSONObject("params").optString("session_id")
-                        .removePrefix("stored-").toIntOrNull()
-                    if (session != null && session in 1..nextSession.get()) {
+                    val storedId = request.getJSONObject("params").getString("session_id")
+                    val session = storedId.removePrefix("stored-").toIntOrNull()
+                    if (storedId == "stored-legacy") {
+                        webSocket.send(response(id, JSONObject().put("session_id", "resumed-legacy")))
+                    } else if (session != null && session in 1..nextSession.get()) {
                         webSocket.send(response(id, JSONObject().put("session_id", "resumed-$session")))
                     } else {
                         webSocket.send(JSONObject().put("jsonrpc", "2.0").put("id", id)
@@ -278,13 +303,21 @@ class HermesGatewayAssistantTest {
                     val params = request.getJSONObject("params")
                     onPrompt(params.getString("session_id"))
                     val admission = "turn-$id"
-                    val reply = "Reply to ${params.getString("text")}"
+                    val submittedText = params.getString("text")
+                    val identity = "\n\nYou are Ada, the assistant in the Ada Android app. " +
+                        "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name."
+                    val userText = submittedText.removeSuffix(identity)
+                    val reply = when {
+                        userText != "What is your name?" -> "Reply to $userText"
+                        submittedText.endsWith(identity) -> "Ada"
+                        else -> "Wingman"
+                    }
                     webSocket.send(response(id, JSONObject().put("admission_id", admission)))
-                    if (params.getString("text") == "disconnect") {
+                    if (userText == "disconnect") {
                         webSocket.close(1011, "Fixture disconnect during reply")
                         return
                     }
-                    if (params.getString("text") == "Enable notifications") {
+                    if (userText == "Enable notifications") {
                         webSocket.send(notificationRequest("other-session", "ignored-request"))
                         webSocket.send(notificationRequest(params.getString("session_id"), "active-request"))
                     }

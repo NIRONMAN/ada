@@ -21,6 +21,9 @@ interface Assistant {
 
 internal class HermesAuthenticationException : IOException("Hermes rejected the API token")
 
+internal const val ADA_IDENTITY = "You are Ada, the assistant in the Ada Android app. " +
+    "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name."
+
 class HermesAssistant(private val endpoint: URL, private val token: String) : Assistant {
     init {
         require(endpoint.protocol == "https" && endpoint.host.isNotBlank() &&
@@ -41,6 +44,7 @@ class HermesAssistant(private val endpoint: URL, private val token: String) : As
 
     override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String = withContext(Dispatchers.IO) {
         val messages = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", ADA_IDENTITY))
             history.forEach { message ->
                 put(JSONObject().put("role", message.role.wireName).put("content", message.text))
             }
