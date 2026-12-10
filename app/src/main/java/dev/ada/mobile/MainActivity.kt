@@ -1,5 +1,6 @@
 package dev.ada.mobile
 
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
@@ -8,7 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -16,10 +21,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -188,7 +196,10 @@ private fun AdaScreen(
         modifier = Modifier.imePadding(),
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(Modifier.widthIn(max = 340.dp)) {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 340.dp),
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+            ) {
                 ChatDrawer(
                     state = state,
                     destination = destination,
@@ -279,7 +290,7 @@ private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu
                     IconButton(onClick = onMenu) {
                         Icon(painterResource(R.drawable.ic_menu), contentDescription = "Open menu")
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             title,
                             modifier = Modifier.semantics { heading() },
@@ -298,20 +309,45 @@ private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu
     }
 }
 
+private fun HermesConnectionStatus.labelText(): String = when (this) {
+    HermesConnectionStatus.NOT_CONFIGURED -> "Hermes not connected"
+    HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
+    HermesConnectionStatus.CHECKING -> "Connecting to Hermes…"
+    HermesConnectionStatus.CONNECTED -> "Connected to Hermes"
+    HermesConnectionStatus.TOKEN_REJECTED -> "Hermes token rejected"
+}
+
+private fun HermesConnectionStatus.statusTone(): AdaStatusTone = when (this) {
+    HermesConnectionStatus.NOT_CONFIGURED -> AdaStatusTone.NEUTRAL
+    HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED, HermesConnectionStatus.CHECKING -> AdaStatusTone.WARNING
+    HermesConnectionStatus.CONNECTED -> AdaStatusTone.POSITIVE
+    HermesConnectionStatus.TOKEN_REJECTED -> AdaStatusTone.ERROR
+}
+
 @Composable
 private fun HermesConnectionLabel(status: HermesConnectionStatus) {
-    Text(
-        when (status) {
-            HermesConnectionStatus.NOT_CONFIGURED -> "Connect an assistant"
-            HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
-            HermesConnectionStatus.CHECKING -> "Connecting to Hermes…"
-            HermesConnectionStatus.CONNECTED -> "Connected to Hermes"
-            HermesConnectionStatus.TOKEN_REJECTED -> "Hermes token rejected"
+    val dotColor by animateColorAsState(
+        targetValue = when (status.statusTone()) {
+            AdaStatusTone.POSITIVE -> MaterialTheme.colorScheme.tertiary
+            AdaStatusTone.WARNING -> MaterialTheme.colorScheme.primary
+            AdaStatusTone.ERROR -> MaterialTheme.colorScheme.error
+            AdaStatusTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(150, easing = AdaEaseOut),
+        label = "ConnectionDot",
     )
+    Row(
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(dotColor, CircleShape))
+        Text(
+            status.labelText(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -336,35 +372,56 @@ private fun ChatScreen(
         )
         return
     }
+    val suggestionsVisibility = remember { MutableTransitionState(false) }
     Column(modifier) {
         if (state.messages.isEmpty()) {
+            val welcomeOpacity by animateFloatAsState(
+                targetValue = if (suggestionsVisibility.targetState || suggestionsVisibility.currentState) 0.12f else 1f,
+                animationSpec = tween(150, easing = AdaEaseOut),
+                label = "Welcome behind suggestions",
+            )
+            val animatorsEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
+            val entrance = remember { Animatable(if (animatorsEnabled) 0f else 1f) }
+            LaunchedEffect(Unit) {
+                if (animatorsEnabled && entrance.value < 1f) {
+                    entrance.animateTo(1f, tween(520, easing = AdaEaseEnter))
+                }
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .heightIn(min = maxHeight).padding(vertical = 24.dp),
+                        .heightIn(min = maxHeight).padding(vertical = 24.dp)
+                        .graphicsLayer {
+                            alpha = entrance.value * welcomeOpacity
+                            translationY = (1f - entrance.value) * 14.dp.toPx()
+                        },
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    AdaMark(88.dp)
-                    Spacer(Modifier.height(20.dp))
+                    AdaMark(84.dp)
+                    Spacer(Modifier.height(22.dp))
                     Text(
                         if (state.endpoint == null) "Hi, I’m Ada." else "How can I help?",
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.displaySmall,
                         textAlign = TextAlign.Center,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (state.endpoint == null) {
+                            "Connect Hermes to start chatting."
+                        } else {
+                            "Send a message to Hermes or tap + for suggestions."
+                        },
+                        modifier = Modifier.widthIn(max = 320.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                     if (state.endpoint == null) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Connect an assistant to start a conversation.",
-                            modifier = Modifier.widthIn(max = 300.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Connect an assistant")
+                        Spacer(Modifier.height(22.dp))
+                        AdaPrimaryButton(onClick = onSettings) {
+                            Text("Set up Hermes")
                         }
                     }
                 }
@@ -377,9 +434,12 @@ private fun ChatScreen(
 
         state.notificationRequest?.let { request ->
             key(request) {
-                SettingsCard("Notifications") {
+                AdaSectionCard("Notifications") {
                     NotificationEnrollmentControls(onRegistered = { chat.dismissNotificationRequest(request) })
-                    OutlinedButton(onClick = { chat.dismissNotificationRequest(request) }) { Text("Dismiss") }
+                    AdaSecondaryButton(
+                        onClick = { chat.dismissNotificationRequest(request) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Dismiss") }
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -390,17 +450,18 @@ private fun ChatScreen(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
             ) {
                 Text(
                     error,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
-        ChatComposer(state, chat::editDraft) { chat.send(onCallDemo) }
+        ChatComposer(state, suggestionsVisibility, chat::editDraft) { chat.send(onCallDemo) }
     }
 }
 
@@ -577,17 +638,29 @@ private fun TypingIndicator() {
 }
 
 @Composable
-private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () -> Unit) {
+private fun ChatComposer(
+    state: ChatState,
+    suggestionsVisibility: MutableTransitionState<Boolean>,
+    onEdit: (String) -> Unit,
+    onSend: () -> Unit,
+) {
     val enabled = !state.sending
+    val borderColor by animateColorAsState(
+        targetValue = if (enabled && state.draft.isNotBlank()) MaterialTheme.colorScheme.outline
+        else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(150, easing = AdaEaseOut),
+        label = "ComposerBorder",
+    )
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(25.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(26.dp),
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
             ActionSuggestions(
-                enabled = !state.sending,
+                enabled = enabled,
+                visibility = suggestionsVisibility,
                 onSelect = { prompt ->
                     onEdit(if (state.draft.isBlank()) prompt else state.draft + "\n" + prompt)
                 },
@@ -642,37 +715,21 @@ private fun MessageBubble(message: Message) {
                 Surface(
                     modifier = Modifier.widthIn(max = minOf(500.dp, maxWidth * 0.84f)),
                     shape = RoundedCornerShape(
-                        topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp,
+                        topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp,
                     ),
                     color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Text(
                         message.text,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
             }
         } else {
             Text(message.text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
-        }
-    }
-}
-
-@Composable
-private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                title,
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            content()
         }
     }
 }
@@ -705,30 +762,22 @@ private fun AdaSettings(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SettingsCard("App updates") { AdaUpdateControls() }
-        SettingsCard("Appearance") {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                AdaAppearance.entries.forEachIndexed { index, choice ->
-                    SegmentedButton(
-                        selected = appearance == choice,
-                        onClick = { onAppearanceChange(choice) },
-                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.primary,
-                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
-                            activeBorderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        icon = {},
-                    ) {
-                        Text(choice.label)
-                    }
+        AdaSectionCard("App updates") { AdaUpdateControls() }
+        AdaSectionCard(
+            title = "Hermes connection",
+            badge = {
+                val badgeLabel = when (connection) {
+                    HermesConnectionStatus.NOT_CONFIGURED -> "Not set"
+                    HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Unconfirmed"
+                    HermesConnectionStatus.CHECKING -> "Checking"
+                    HermesConnectionStatus.CONNECTED -> "Connected"
+                    HermesConnectionStatus.TOKEN_REJECTED -> "Token error"
                 }
-            }
-        }
-        SettingsCard("Hermes connection") {
-            HermesConnectionLabel(connection)
+                AdaStatusPill(badgeLabel, connection.statusTone())
+            },
+        ) {
             Text(
-                "Ada saves your connection securely on this device.",
+                "Ada encrypts your gateway URL and API token on this device.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -743,15 +792,19 @@ private fun AdaSettings(
                 singleLine = true,
             )
             if (usesSavedEndpoint && !replacingToken) {
-                Text("API token saved", style = MaterialTheme.typography.bodyMedium)
+                Text("API token saved on this device", style = MaterialTheme.typography.bodyMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedButton(onClick = { revealedToken = onRevealToken() }, modifier = Modifier.weight(1f)) {
+                    AdaSecondaryButton(onClick = { revealedToken = onRevealToken() }, modifier = Modifier.weight(1f)) {
                         Text("Show token")
                     }
-                    TextButton(onClick = { replacingToken = true }, enabled = !sending, modifier = Modifier.weight(1f)) {
+                    TextButton(
+                        onClick = { replacingToken = true },
+                        enabled = !sending,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
                         Text("Replace token")
                     }
                 }
@@ -767,7 +820,10 @@ private fun AdaSettings(
                     singleLine = true,
                 )
                 if (replacingToken && usesSavedEndpoint) {
-                    TextButton(onClick = { token = ""; replacingToken = false; error = null }) {
+                    TextButton(
+                        onClick = { token = ""; replacingToken = false; error = null },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text("Keep saved token")
                     }
                 }
@@ -776,38 +832,67 @@ private fun AdaSettings(
                 Text(
                     it,
                     color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
-            if (sending) Text("Wait for the current reply before changing the connection.")
-            Button(
+            if (sending) {
+                Text(
+                    "Wait for the current reply before changing the connection.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AdaPrimaryButton(
                 onClick = { error = onSave(endpoint, if (usesSavedEndpoint && !replacingToken) "" else token) },
                 enabled = !sending && (!replacingToken || token.isNotBlank()),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Save connection")
             }
             if (savedEndpoint != null) {
                 if (usesSavedEndpoint && !replacingToken) {
-                    OutlinedButton(
+                    AdaSecondaryButton(
                         onClick = onCheck,
                         enabled = !sending && connection != HermesConnectionStatus.CHECKING,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Check connection")
                     }
                 }
-                OutlinedButton(
+                TextButton(
                     onClick = { error = onForget() },
                     enabled = !sending,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
-                    Text("Forget connection")
+                    Text("Forget connection", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
-        SettingsCard("Notifications") { NotificationEnrollmentControls() }
-        SettingsCard("Ada calls") {
+        AdaSectionCard("Appearance") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                AdaAppearance.entries.forEachIndexed { index, choice ->
+                    SegmentedButton(
+                        selected = appearance == choice,
+                        onClick = { onAppearanceChange(choice) },
+                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primary,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                            activeBorderColor = MaterialTheme.colorScheme.primary,
+                            inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                            inactiveContentColor = MaterialTheme.colorScheme.onSurface,
+                            inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        icon = {},
+                    ) {
+                        Text(choice.label, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+        AdaSectionCard("Notifications") { NotificationEnrollmentControls() }
+        AdaSectionCard("Ada calls") {
             CallSettings(onCallDemo)
         }
     }

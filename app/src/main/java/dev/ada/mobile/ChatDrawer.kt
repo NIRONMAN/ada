@@ -64,10 +64,11 @@ internal fun ChatDrawer(
                 Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                AdaMark(32.dp)
                 Text(
                     "Ada",
-                    Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
+                    Modifier.weight(1f).padding(start = 10.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineMedium,
                 )
                 IconButton(onClick = onClose) {
                     Icon(painterResource(R.drawable.ic_close), contentDescription = "Close menu")
@@ -76,7 +77,7 @@ internal fun ChatDrawer(
             NavigationDrawerItem(label = { Text("Chat") }, selected = destination == AdaDestination.CHAT, onClick = onChat)
             NavigationDrawerItem(label = { Text("Goals") }, selected = destination == AdaDestination.GOALS, onClick = onGoals)
             NavigationDrawerItem(label = { Text("Settings") }, selected = destination == AdaDestination.SETTINGS, onClick = onSettings)
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Saved chats",
@@ -151,7 +152,7 @@ internal fun ChatDrawer(
             }
         }
         item(key = "profile-header") {
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Hermes profile chats",
