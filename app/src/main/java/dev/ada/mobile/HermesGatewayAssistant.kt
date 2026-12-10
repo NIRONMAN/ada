@@ -70,7 +70,7 @@ internal class HermesGatewayAssistant(
         try {
             withConnection { active, rpcTimeout ->
                 val id = active.sessionId?.takeIf { stored != null && active.storedId == stored }
-                    ?: attach(active, stored, rpcTimeout) {
+                    ?: attach(active, stored, maxOf(rpcTimeout, attachRpcTimeout)) {
                         onSession(it)
                         stored = it
                     }
@@ -87,7 +87,7 @@ internal class HermesGatewayAssistant(
         if (existing != null) {
             if (!existing.hasRpcResponse) return useConnection(existing, coldRpcTimeout, block)
             try {
-                return useConnection(existing, 8_000, block)
+                return useConnection(existing, warmRpcTimeout, block)
             } catch (_: HermesTransportException) {
                 // The previously usable socket may have died without a close frame.
             }
@@ -114,7 +114,7 @@ internal class HermesGatewayAssistant(
         notificationRpc("goals", params).getString("status")
 
     private suspend fun notificationRpc(method: String, params: JSONObject): JSONObject =
-        withTimeoutOrNull(coldRpcTimeout) {
+        withTimeoutOrNull(upgradeTimeout + coldRpcTimeout) {
             withControl { rpc("plugin.ada-notifications.$method", params, timeout = coldRpcTimeout) }
         } ?: throw IOException("Hermes notification request timed out")
 
@@ -245,7 +245,7 @@ internal class HermesGatewayAssistant(
         }
 
         suspend fun awaitOpen() {
-            withTimeoutOrNull(15_000) { opened.await() }
+            withTimeoutOrNull(upgradeTimeout) { opened.await() }
                 ?: throw HermesTransportException("Hermes WebSocket upgrade timed out")
         }
 
@@ -329,6 +329,9 @@ internal class HermesGatewayAssistant(
                     if (payload.optString("failure_reason") == "billing") {
                         throw HermesTurnException("The model provider reported a billing issue. Your message did not receive a reply.")
                     }
+                    if (payload.optString("failure_reason") == "rate_limit") {
+                        throw HermesTurnException("The model provider hit its rate or usage limit. Try again later.")
+                    }
                     if (payload.optBoolean("partial") || payload.optString("status") == "error" ||
                         payload.optString("outcome") in setOf("failed", "interrupted", "cancelled")
                     ) throw HermesTurnException("Your message was received, but no reply could be completed.")
@@ -361,7 +364,10 @@ internal class HermesGatewayAssistant(
     }
 
     companion object {
-        private const val coldRpcTimeout = 20_000L
+        private const val upgradeTimeout = 15_000L
+        private const val coldRpcTimeout = 30_000L
+        private const val warmRpcTimeout = 8_000L
+        private const val attachRpcTimeout = 30_000L
         private val turnEvents = setOf("message.complete", "plugin.ada-notifications.enable_requested")
 
         val defaultClient: OkHttpClient = OkHttpClient.Builder()

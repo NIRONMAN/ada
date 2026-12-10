@@ -455,6 +455,46 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
+    fun reportsRateLimitFailureInsteadOfGenericCompletionError() {
+        withGatewayClient(upgrades = 1, gateway = { sessions ->
+            TestGateway(billingError = false, rateLimitError = true, nextSession = sessions)
+        }) { client, server ->
+            HermesGatewayAssistant(server.url("/").toString(), "test-token", client).use { assistant ->
+                val failure = assertThrows(HermesTurnException::class.java) {
+                    runBlocking { assistant.reply(listOf(Message(Role.USER, "hello"))) }
+                }
+                assertEquals("The model provider hit its rate or usage limit. Try again later.", failure.message)
+                assertTrue(failure.gatewayResponded)
+            }
+        }
+    }
+
+    @Test
+    fun slowSessionCreateDoesNotDropAWarmSocket() {
+        val methods = mutableListOf<String>()
+        withGatewayClient(upgrades = 1, gateway = { sessions ->
+            TestGateway(
+                billingError = false,
+                nextSession = sessions,
+                onMethod = methods::add,
+                onCreate = { socket, reply ->
+                    SECONDS.sleep(9)
+                    socket.send(reply)
+                },
+            )
+        }) { client, server ->
+            HermesGatewayAssistant(server.url("/").toString(), "test-token", client).use { assistant ->
+                runBlocking {
+                    assistant.checkConnection()
+                    assertEquals("Reply to slow attach", assistant.reply(listOf(Message(Role.USER, "slow attach"))))
+                }
+                assertEquals(1, server.requestCount)
+                assertEquals(listOf("runtime.describe", "session.create", "prompt.submit"), methods)
+            }
+        }
+    }
+
+    @Test
     fun profileHistoryLoadsLazilyPagesAllResultsAndDedupesAcrossAllLocalChats() {
         val methods = mutableListOf<String>()
         withGatewayClient(upgrades = 2, gateway = { sessions ->
@@ -784,12 +824,14 @@ class HermesGatewayAssistantTest {
         private val onPrompt: (String) -> Unit = {},
         private val onUpgrade: () -> Unit = {},
         private val onDescribe: (WebSocket, String) -> Unit = { socket, reply -> socket.send(reply) },
+        private val onCreate: (WebSocket, String) -> Unit = { socket, reply -> socket.send(reply) },
         private val onServerResponse: () -> Unit = {},
         private val beforeCompletion: (WebSocket, String) -> Boolean = { _, _ -> false },
         private val omitLiveIdOnCreate: Int? = null,
         private val capabilities: List<String> = emptyList(),
         private val onSessionList: ((WebSocket, Int, JSONObject) -> Unit)? = null,
         private val onSessionTranscript: ((WebSocket, Int, JSONObject) -> Unit)? = null,
+        private val rateLimitError: Boolean = false,
     ) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) = onUpgrade()
 
@@ -819,7 +861,7 @@ class HermesGatewayAssistantTest {
                     val session = nextSession.incrementAndGet()
                     val result = JSONObject().put("stored_session_id", "stored-$session")
                     if (session != omitLiveIdOnCreate) result.put("session_id", "live-$session")
-                    webSocket.send(response(id, result))
+                    onCreate(webSocket, response(id, result))
                 }
                 "session.resume" -> {
                     val storedId = request.getJSONObject("params").getString("session_id")
@@ -890,6 +932,7 @@ class HermesGatewayAssistantTest {
         private fun completion(session: String, admission: String, text: String): String {
             val payload = JSONObject().put("text", text)
             if (billingError) payload.put("status", "error").put("failure_reason", "billing")
+            else if (rateLimitError) payload.put("status", "error").put("failure_reason", "rate_limit")
             val event = JSONObject().put("session_id", session).put("type", "message.complete")
                 .put("admission_id", admission).put("payload", payload)
             return JSONObject().put("jsonrpc", "2.0").put("method", "event").put("params", event).toString()
