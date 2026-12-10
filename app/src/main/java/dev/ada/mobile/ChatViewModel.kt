@@ -32,9 +32,20 @@ internal data class ChatState(
     val selectedSession: ChatSessionSummary? = null,
     val profileHistory: ProfileHistory = ProfileHistory(),
     val profileTranscript: ProfileTranscript? = null,
+    val modelSettings: ModelSettings = ModelSettings(),
+    val chatModelNotice: String? = null,
 ) {
     val sessionId: String? get() = selectedSession?.id
 }
+
+internal data class ModelSettings(
+    val catalog: HermesModels? = null,
+    val selected: HermesModelId? = null,
+    val busy: Boolean = false,
+    val status: String? = null,
+    val confirmDefault: Boolean = false,
+    val chatConfirmation: String? = null,
+)
 
 internal data class ProfileHistory(
     val chats: List<HermesHistoryChat> = emptyList(),
@@ -89,6 +100,8 @@ internal class ChatViewModel(
         if (state.value.sending) return
         mutableState.value = mutableState.value.copy(draft = text)
     }
+
+    fun canManageModels(): Boolean = assistant is HermesGatewayAssistant
 
     fun savedToken(): String? = credentials?.token
 
@@ -267,7 +280,7 @@ internal class ChatViewModel(
 
     private inline fun changeSessions(error: String, change: (String) -> Unit): Boolean {
         val scope = sessionScope ?: return false
-        if (state.value.sending) return false
+        if (state.value.sending || state.value.modelSettings.busy) return false
         return try {
             change(scope)
             true
@@ -284,6 +297,8 @@ internal class ChatViewModel(
             messages = session?.messages.orEmpty(),
             draft = session?.pendingDraft.orEmpty(),
             notificationRequest = null,
+            chatModelNotice = null,
+            modelSettings = ModelSettings(),
             error = session?.pendingDraft?.let {
                 "A previous send didn’t finish in Ada. Check whether any requested action happened before sending again."
             },
@@ -353,8 +368,108 @@ internal class ChatViewModel(
         }
     }
 
+    fun loadModels(refresh: Boolean = false) = runModelOperation("Loading Hermes models…") { gateway, session, settings ->
+        val catalog = gateway.listModels(session, refresh)
+        settings.copy(
+            catalog = catalog,
+            selected = settings.selected?.takeIf { id -> catalog.models.any { it.id == id } }
+                ?: catalog.currentModel ?: catalog.defaultModel ?: catalog.models.firstOrNull()?.id,
+            status = if (catalog.models.isEmpty()) "Hermes returned no models." else null,
+            confirmDefault = false,
+            chatConfirmation = null,
+        )
+    }
+
+    fun chooseModel(model: HermesModelId) {
+        val settings = state.value.modelSettings
+        if (settings.busy || settings.catalog?.models?.none { it.id == model } != false) return
+        mutableState.value = state.value.copy(modelSettings = settings.copy(
+            selected = model, status = null, confirmDefault = false, chatConfirmation = null,
+        ))
+    }
+
+    fun testSelectedModel() = withSelectedModel("Testing the selected model…") { gateway, _, settings, model ->
+        settings.copy(status = gateway.testModel(model).message, confirmDefault = false, chatConfirmation = null)
+    }
+
+    fun setSelectedDefault() = withSelectedModel("Saving the default model…") { gateway, _, settings, model ->
+        if (gateway.setDefaultModel(model, settings.confirmDefault)) {
+            settings.copy(
+                catalog = settings.catalog?.copy(defaultModel = model),
+                status = "${model.display} is the Hermes default for new chats.",
+                confirmDefault = false,
+                chatConfirmation = null,
+            )
+        } else settings.copy(
+            chatConfirmation = null,
+            status = "Hermes flagged this model as potentially expensive. Confirm to set it as the profile default.",
+            confirmDefault = true,
+        )
+    }
+
+    fun setSelectedChatModel() = withSelectedModel("Switching this chat’s model…") { gateway, session, settings, model ->
+        val result = if (session == null) HermesModelSwitch.Unconfirmed
+            else gateway.setChatModel(session, model, settings.chatConfirmation)
+        when (result) {
+            HermesModelSwitch.Applied -> settings.copy(
+                catalog = settings.catalog?.copy(currentModel = model),
+                status = "This chat now uses ${model.display}.",
+                chatConfirmation = null,
+                confirmDefault = false,
+            )
+            is HermesModelSwitch.Confirmation -> settings.copy(
+                status = "Hermes flagged a cost or context change. Confirm to use this model in this chat.",
+                chatConfirmation = result.token,
+                confirmDefault = false,
+            )
+            HermesModelSwitch.Unconfirmed -> settings.copy(
+                status = "Hermes couldn’t confirm the switch. Refresh models to check the current model.",
+                chatConfirmation = null,
+                confirmDefault = false,
+            )
+        }
+    }
+
+    private fun withSelectedModel(
+        progress: String,
+        operation: suspend (HermesGatewayAssistant, String?, ModelSettings, HermesModelId) -> ModelSettings,
+    ) = runModelOperation(progress) { gateway, session, settings ->
+        val model = settings.selected
+        if (model == null || settings.catalog?.models?.any { it.id == model && it.selectable } != true) settings
+        else operation(gateway, session, settings, model)
+    }
+
+    private fun runModelOperation(
+        progress: String,
+        operation: suspend (HermesGatewayAssistant, String?, ModelSettings) -> ModelSettings,
+    ) {
+        val gateway = assistant as? HermesGatewayAssistant ?: return
+        val current = state.value
+        val settings = current.modelSettings
+        if (current.sending || settings.busy) return
+        val session = gatewaySessionId
+        mutableState.value = current.copy(modelSettings = settings.copy(busy = true, status = progress))
+        viewModelScope.launch {
+            val updated = try {
+                operation(gateway, session, settings)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                settings.copy(
+                    confirmDefault = false,
+                    chatConfirmation = null,
+                    status = if (failure is HermesAuthenticationException) "Hermes rejected the saved token."
+                        else "Ada couldn’t complete the model request. Check the gateway and try again.",
+                )
+            }
+            if (assistant === gateway && gatewaySessionId == session && state.value.modelSettings.busy) {
+                mutableState.value = state.value.copy(modelSettings = updated)
+            }
+        }
+    }
+
     fun connectHermes(address: String, token: String): String? {
-        if (state.value.sending) return "Wait for the current reply before changing the connection."
+        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current Hermes request before changing the connection."
         val endpoint = address.trim()
         val previous = credentials
         val key = token.trim().ifEmpty {
@@ -380,7 +495,7 @@ internal class ChatViewModel(
     }
 
     fun forgetHermes(): String? {
-        if (state.value.sending) return "Wait for the current reply before removing the connection."
+        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current Hermes request before removing the connection."
         try {
             store.clear()
         } catch (_: Exception) {
@@ -454,7 +569,7 @@ internal class ChatViewModel(
     fun send(onCallDemo: (String) -> Unit) {
         val current = state.value
         val text = current.draft.trim()
-        if (text.isEmpty() || current.sending) return
+        if (text.isEmpty() || current.sending || current.modelSettings.busy || current.profileTranscript != null) return
         val history = current.messages + Message(Role.USER, text)
         val activeAssistant = assistant
         val demo = if (activeAssistant is HermesGatewayAssistant) null else parseCallDemo(text)
@@ -499,6 +614,7 @@ internal class ChatViewModel(
             messages = history,
             draft = "",
             sending = true,
+            chatModelNotice = null,
             error = null,
             connection = if (current.connection == HermesConnectionStatus.CONNECTED &&
                 (activeAssistant !is HermesGatewayAssistant || activeAssistant.hasOpenConnection)
@@ -519,7 +635,9 @@ internal class ChatViewModel(
                     activeAssistant.replyInSession(outgoing, gatewaySessionId, onSession = { id ->
                         gatewaySessionId = id
                         saveTurn(current.messages, current.draft)
-                    }, onAccepted = onAccepted)
+                    }, onAccepted = onAccepted, onModelStatus = { notice ->
+                        mutableState.value = state.value.copy(chatModelNotice = notice, modelSettings = ModelSettings())
+                    })
                 } else activeAssistant.reply(outgoing, onAccepted)
                 val completed = history + Message(Role.ASSISTANT, reply)
                 val saveError = try {
