@@ -177,7 +177,7 @@ class ChatViewModelTest {
         assertNotNull(chat.state.value.error)
     }
 
-    private class MemorySessions : ChatSessionStore {
+    internal class MemorySessions : ChatSessionStore {
         private val records = mutableMapOf<Pair<String, String>, ChatSession>()
         private val selected = mutableMapOf<String, String?>()
 
@@ -199,7 +199,7 @@ class ChatViewModelTest {
         }
     }
 
-    private class MemoryStore : HermesCredentialStore {
+    internal class MemoryStore : HermesCredentialStore {
         var credentials: HermesCredentials? = null
 
         override fun load() = credentials

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 enum class HermesConnectionStatus {
     NOT_CONFIGURED, UNVERIFIED, CHECKING, CONNECTED, CHECK_FAILED, TOKEN_REJECTED,
@@ -33,10 +34,12 @@ internal enum class AdaCallReadiness { UNAVAILABLE, NOTIFICATIONS_OFF, CALLS_OFF
 internal class ChatViewModel(
     private val store: HermesCredentialStore,
     private val sessions: ChatSessionStore,
+    private val gatewayClient: OkHttpClient = HermesGatewayAssistant.defaultClient,
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
     private var connectionCheck: Job? = null
+    private var foreground = false
     private val handledNotificationRequests = mutableSetOf<String>()
     private var credentials: HermesCredentials? = null
     private var sessionScope: String? = null
@@ -105,7 +108,9 @@ internal class ChatViewModel(
             messages = session?.messages.orEmpty(),
             draft = session?.pendingDraft.orEmpty(),
             notificationRequest = null,
-            error = session?.pendingDraft?.let { "A previous send didn’t finish in Ada. Review the draft before sending it again." },
+            error = session?.pendingDraft?.let {
+                "A previous send didn’t finish in Ada. Check whether any requested action happened before sending again."
+            },
         )
     }
 
@@ -137,7 +142,7 @@ internal class ChatViewModel(
         connectionCheck = viewModelScope.launch {
             val status = try {
                 active.checkConnection()
-                HermesConnectionStatus.CONNECTED
+                active.confirmedConnectionStatus()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -146,6 +151,30 @@ internal class ChatViewModel(
             if (!state.value.sending) {
                 mutableState.value = state.value.copy(connection = status)
             }
+        }
+    }
+
+    fun onChatForeground() {
+        foreground = true
+        checkHermes()
+    }
+
+    fun onChatBackground() {
+        foreground = false
+        cancelConnectionCheck()
+        if (!state.value.sending) releaseIdleGateway()
+    }
+
+    private fun cancelConnectionCheck() {
+        connectionCheck?.cancel()
+        connectionCheck = null
+    }
+
+    private fun releaseIdleGateway() {
+        val gateway = assistant as? HermesGatewayAssistant ?: return
+        gateway.close()
+        if (state.value.connection in setOf(HermesConnectionStatus.CONNECTED, HermesConnectionStatus.CHECKING)) {
+            mutableState.value = state.value.copy(connection = HermesConnectionStatus.UNVERIFIED)
         }
     }
 
@@ -192,16 +221,28 @@ internal class ChatViewModel(
             val url = URL(endpoint)
             if (url.path.endsWith("/v1/chat/completions")) return HermesAssistant(url, credentials.token)
         }
-        return HermesGatewayAssistant(endpoint, credentials.token, onNotificationRequest = { requestId ->
-            if (handledNotificationRequests.add(requestId)) {
-                mutableState.value = state.value.copy(notificationRequest = requestId)
-            }
-        })
+        return HermesGatewayAssistant(
+            endpoint, credentials.token, gatewayClient,
+            onNotificationRequest = { requestId ->
+                if (handledNotificationRequests.add(requestId)) {
+                    mutableState.value = state.value.copy(notificationRequest = requestId)
+                }
+            },
+            onConnectionLost = { gateway ->
+                viewModelScope.launch {
+                    if (assistant === gateway && !gateway.hasOpenConnection && !state.value.sending &&
+                        connectionCheck?.isActive != true && state.value.connection == HermesConnectionStatus.CONNECTED
+                    ) {
+                        mutableState.value = state.value.copy(connection = HermesConnectionStatus.UNVERIFIED)
+                        if (foreground) checkHermes()
+                    }
+                }
+            },
+        )
     }
 
     private fun applyConnection(updated: HermesCredentials?, connection: Assistant?) {
-        connectionCheck?.cancel()
-        connectionCheck = null
+        cancelConnectionCheck()
         (assistant as? AutoCloseable)?.close()
         handledNotificationRequests.clear()
         val draft = state.value.draft.takeIf { credentials == null && updated != null }.orEmpty()
@@ -273,17 +314,16 @@ internal class ChatViewModel(
                 return
             }
         }
-        if (activeAssistant !is HermesGatewayAssistant) {
-            connectionCheck?.cancel()
-            connectionCheck = null
-        }
         if (!saveBeforeSend(current.messages, current.draft)) return
+        cancelConnectionCheck()
         mutableState.value = state.value.copy(
             messages = history,
             draft = "",
             sending = true,
             error = null,
-            connection = if (current.connection == HermesConnectionStatus.CONNECTED) {
+            connection = if (current.connection == HermesConnectionStatus.CONNECTED &&
+                (activeAssistant !is HermesGatewayAssistant || activeAssistant.hasOpenConnection)
+            ) {
                 current.connection
             } else HermesConnectionStatus.CHECKING,
         )
@@ -313,7 +353,7 @@ internal class ChatViewModel(
                     messages = completed,
                     sending = false,
                     replyAccepted = false,
-                    connection = HermesConnectionStatus.CONNECTED,
+                    connection = activeAssistant.confirmedConnectionStatus(),
                     error = saveError,
                 )
             } catch (cancelled: CancellationException) {
@@ -324,7 +364,9 @@ internal class ChatViewModel(
                     draft = current.draft,
                     sending = false,
                     replyAccepted = false,
-                    connection = if (failure is ChatSaveException || failure is HermesTurnException && failure.gatewayResponded) {
+                    connection = if ((failure is ChatSaveException || failure is HermesTurnException && failure.gatewayResponded) &&
+                        (activeAssistant !is HermesGatewayAssistant || activeAssistant.hasOpenConnection)
+                    ) {
                         HermesConnectionStatus.CONNECTED
                     } else failure.connectionStatus(),
                     error = when (failure) {
@@ -334,6 +376,8 @@ internal class ChatViewModel(
                         else -> "No reply received. Check your connection settings before sending again."
                     },
                 )
+            } finally {
+                if (!foreground) releaseIdleGateway()
             }
         }
     }
@@ -348,6 +392,10 @@ internal class ChatViewModel(
 }
 
 private class ChatSaveException : Exception()
+
+private fun Assistant.confirmedConnectionStatus(): HermesConnectionStatus =
+    if (this is HermesGatewayAssistant && !hasOpenConnection) HermesConnectionStatus.UNVERIFIED
+    else HermesConnectionStatus.CONNECTED
 
 private fun Exception.connectionStatus() = if (this is HermesAuthenticationException) {
     HermesConnectionStatus.TOKEN_REJECTED

@@ -128,10 +128,14 @@ class MainActivity : ComponentActivity() {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             NotificationEnrollment(this@MainActivity).reconcile()
                             GoalSharing(this@MainActivity).enqueue(keepExisting = true)
-                            chat.checkHermes()
-                            while (true) {
-                                delay(30_000)
-                                chat.checkHermes(showProgress = false)
+                            chat.onChatForeground()
+                            try {
+                                while (true) {
+                                    delay(30_000)
+                                    chat.checkHermes(showProgress = false)
+                                }
+                            } finally {
+                                chat.onChatBackground()
                             }
                         }
                     }

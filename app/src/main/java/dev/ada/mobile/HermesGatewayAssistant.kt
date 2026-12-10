@@ -2,6 +2,7 @@ package dev.ada.mobile
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit.SECONDS
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -11,26 +12,31 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONException
 import org.json.JSONObject
 
 internal class HermesRpcRejected : IOException("Hermes rejected the request")
 
 internal class HermesTurnException(message: String, val gatewayResponded: Boolean = true) : IOException(message)
 
+private class HermesTransportException(message: String) : IOException(message)
+
 /** A conversation on an authenticated standalone Hermes TUI gateway. */
 internal class HermesGatewayAssistant(
     endpoint: String,
     token: String,
-    private val httpClient: OkHttpClient = client,
+    private val httpClient: OkHttpClient = defaultClient,
     private val onNotificationRequest: (String) -> Unit = {},
+    private val onConnectionLost: (HermesGatewayAssistant) -> Unit = {},
 ) : Assistant, AutoCloseable {
     private val request = Request.Builder()
         .url(endpoint)
         .header("Authorization", "Bearer $token")
         .build()
     private val conversation = Mutex()
-    private var connection: Connection? = null
+    @Volatile private var connection: Connection? = null
     private var storedSessionId: String? = null
+    val hasOpenConnection: Boolean get() = connection?.isOpen == true
 
     init {
         require(request.url.isHttps && request.url.username.isEmpty() &&
@@ -39,13 +45,8 @@ internal class HermesGatewayAssistant(
     }
 
     override suspend fun checkConnection(): Unit = conversation.withLock {
-        val active = activeConnection()
-        try {
-            withTimeoutOrNull(25_000) { active.rpc("runtime.describe") }
-                ?: throw IOException("Hermes connection check timed out")
-        } catch (error: Exception) {
-            close()
-            throw error
+        withConnection { active, rpcTimeout ->
+            active.rpc("runtime.describe", timeout = rpcTimeout)
         }
     }
 
@@ -65,23 +66,45 @@ internal class HermesGatewayAssistant(
         onSession: (String) -> Unit,
         onAccepted: () -> Unit,
     ): String = conversation.withLock {
-        val active = activeConnection()
+        var stored = savedId()
         try {
-            withTimeoutOrNull(90_000) {
-                val stored = savedId()
+            withConnection { active, rpcTimeout ->
                 val id = active.sessionId?.takeIf { stored != null && active.storedId == stored }
-                    ?: attach(active, stored, onSession)
+                    ?: attach(active, stored, rpcTimeout) {
+                        onSession(it)
+                        stored = it
+                    }
                 active.prompt(id, history.last().text, onAccepted)
-            } ?: throw HermesTurnException("The reply timed out.", gatewayResponded = false)
-        } catch (error: Exception) {
-            if (error !is HermesTurnException || !error.gatewayResponded) close()
-            throw error
+            }
+        } catch (_: HermesTransportException) {
+            throw HermesTurnException("Ada couldn’t connect to Hermes. Your message wasn’t sent.", gatewayResponded = false)
         }
     }
 
-    private fun activeConnection(): Connection {
-        if (connection?.isClosed == true) close()
-        return connection ?: Connection().also { connection = it }
+    // Only a transport failure before prompt.submit was queued can reach the retry.
+    private suspend fun <T> withConnection(block: suspend (Connection, Long) -> T): T {
+        val existing = connection?.takeUnless { it.isClosed }
+        if (existing != null) {
+            if (!existing.hasRpcResponse) return useConnection(existing, coldRpcTimeout, block)
+            try {
+                return useConnection(existing, 8_000, block)
+            } catch (_: HermesTransportException) {
+                // The previously usable socket may have died without a close frame.
+            }
+        }
+        close()
+        val fresh = Connection().also { connection = it }
+        return useConnection(fresh, coldRpcTimeout, block)
+    }
+
+    private suspend fun <T> useConnection(active: Connection, rpcTimeout: Long, block: suspend (Connection, Long) -> T): T {
+        return try {
+            active.awaitOpen()
+            block(active, rpcTimeout)
+        } catch (failure: IOException) {
+            if (failure !is HermesTurnException || !failure.gatewayResponded) close()
+            throw failure
+        }
     }
 
     suspend fun updateNotificationRegistration(params: JSONObject): String =
@@ -94,86 +117,169 @@ internal class HermesGatewayAssistant(
         val control = Connection()
         try {
             return withTimeoutOrNull(20_000) {
-                control.rpc("plugin.ada-notifications.$method", params)
+                control.awaitOpen()
+                control.rpc("plugin.ada-notifications.$method", params, timeout = 20_000)
             } ?: throw IOException("Hermes notification request timed out")
         } finally {
             control.close()
         }
     }
 
-    private suspend fun attach(active: Connection, stored: String?, onSession: (String) -> Unit): String {
+    private suspend fun attach(active: Connection, stored: String?, timeout: Long, onSession: (String) -> Unit): String {
         val result = try {
             if (stored == null) {
-                active.rpc("session.create")
+                active.rpc("session.create", timeout = timeout)
             } else {
-                active.rpc("session.resume", JSONObject().put("session_id", stored).put("omit_messages", true))
+                active.rpc("session.resume", JSONObject().put("session_id", stored).put("omit_messages", true), timeout)
             }
-        } catch (error: HermesRpcRejected) {
-            if (stored == null) throw error
+        } catch (_: HermesRpcRejected) {
+            if (stored == null) throw HermesTurnException("Hermes couldn’t start this chat. Your message wasn’t sent.")
             throw HermesTurnException("Hermes could not reopen this chat. Its history is still available in Ada.")
         }
         val saved = result.nonEmptyString("stored_session_id")
             ?: result.nonEmptyString("session_key")
             ?: stored
             ?: throw HermesTurnException("Hermes did not return a session ID for saving this chat.")
+        val liveId = result.nonEmptyString("session_id")
+            ?: throw HermesTurnException("Hermes didn’t return a live chat session. Your message wasn’t sent.")
         if (saved != stored) onSession(saved)
         active.storedId = saved
-        return result.getString("session_id").also { active.sessionId = it }
+        active.sessionId = liveId
+        return liveId
     }
 
     override fun close() {
-        connection?.close()
+        val previous = connection
         connection = null
+        previous?.close()
     }
 
+    private data class Exchange(val id: Int, val session: String?)
+
     private inner class Connection : WebSocketListener() {
-        private val frames = Channel<String>(capacity = 256)
+        private val opened = CompletableDeferred<Unit>()
+        private val frames = Channel<JSONObject>(capacity = 256)
+        @Volatile private var exchange: Exchange? = null
         @Volatile
         var isClosed = false
+            private set
+        val isOpen: Boolean get() = opened.isCompleted && !isClosed
+        var hasRpcResponse = false
             private set
         var sessionId: String? = null
         var storedId: String? = null
         private var nextId = 0
         private val socket = httpClient.newWebSocket(request, this)
 
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            opened.complete(Unit)
+        }
+
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (frames.trySend(text).isFailure) webSocket.cancel()
+            val frame = try {
+                JSONObject(text)
+            } catch (_: JSONException) {
+                return
+            }
+            val method = frame.optString("method")
+            if (method.isNotEmpty() && frame.has("id")) {
+                webSocket.send(JSONObject().put("jsonrpc", "2.0").put("id", frame.get("id")).put(
+                    "error", JSONObject().put("code", -32601).put("message", "Unsupported by Ada"),
+                ).toString())
+                return
+            }
+            val waiting = exchange ?: return
+            val event = frame.optJSONObject("params")
+            val isTurnEvent = method == "event" && waiting.session != null &&
+                event?.optString("session_id") == waiting.session && event.optString("type") in turnEvents
+            val relevant = frame.opt("id") == waiting.id || isTurnEvent
+            if (relevant && frames.trySend(frame).isFailure && !isClosed) {
+                disconnect(HermesTransportException("Too many pending Hermes replies"))
+                webSocket.cancel()
+            }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            isClosed = true
-            frames.close(IOException("Hermes closed the connection"))
+            disconnect(HermesTransportException("Hermes closed the connection"))
             webSocket.close(code, null)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            isClosed = true
             val error = if (response?.code in setOf(401, 403)) HermesAuthenticationException()
-                else IOException("Hermes WebSocket connection failed")
-            frames.close(error)
+                else HermesTransportException("Hermes WebSocket connection failed")
+            disconnect(error)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            isClosed = true
-            frames.close()
+            disconnect(HermesTransportException("Hermes closed the connection"))
         }
 
-        suspend fun rpc(method: String, params: JSONObject = JSONObject()): JSONObject {
-            val id = submit(method, params)
-            while (true) {
-                val frame = receive()
-                if (frame.opt("id") == id) return result(frame)
+        private fun disconnect(error: IOException) {
+            isClosed = true
+            opened.completeExceptionally(error)
+            val firstClose = frames.close(error)
+            if (firstClose && connection === this) {
+                onConnectionLost(this@HermesGatewayAssistant)
+            }
+        }
+
+        suspend fun awaitOpen() {
+            withTimeoutOrNull(15_000) { opened.await() }
+                ?: throw HermesTransportException("Hermes WebSocket upgrade timed out")
+        }
+
+        suspend fun rpc(method: String, params: JSONObject = JSONObject(), timeout: Long): JSONObject {
+            try {
+                val id = submit(method, params)
+                return withTimeoutOrNull(timeout) {
+                    var frame = frames.receive()
+                    while (frame.opt("id") != id) frame = frames.receive()
+                    result(frame)
+                } ?: throw HermesTransportException("Hermes RPC timed out")
+            } finally {
+                exchange = null
             }
         }
 
         suspend fun prompt(session: String, text: String, onAccepted: () -> Unit): String {
-            // TUI RPC takes prompt text. Scope the identity to this Ada turn, including in resumed chats.
-            val params = JSONObject().put("session_id", session).put("text", "$text\n\n$ADA_IDENTITY")
-            val id = submit("prompt.submit", params)
+            try {
+                // TUI RPC takes prompt text, so apply Ada’s identity on every turn, including resumed chats.
+                val params = JSONObject().put("session_id", session).put("text", "$text\n\n$ADA_IDENTITY")
+                val id = submit("prompt.submit", params, session)
+                var accepted = false
+                try {
+                    return withTimeoutOrNull(90_000) {
+                        awaitReply(id, session) {
+                            accepted = true
+                            onAccepted()
+                        }
+                    } ?: throw HermesTransportException("Hermes reply timed out")
+                } catch (_: HermesRpcRejected) {
+                    throw HermesTurnException("Hermes declined this message.")
+                } catch (_: HermesTransportException) {
+                    throw unconfirmedReply(accepted)
+                } catch (_: JSONException) {
+                    throw unconfirmedReply(accepted)
+                }
+            } finally {
+                exchange = null
+            }
+        }
+
+        private fun unconfirmedReply(accepted: Boolean): HermesTurnException {
+            val status = if (accepted) "Hermes received your message, but Ada didn’t get a completed reply."
+                else "Ada couldn’t confirm whether Hermes received your message."
+            return HermesTurnException(
+                "$status Check whether any requested action happened before sending again.",
+                gatewayResponded = false,
+            )
+        }
+
+        private suspend fun awaitReply(id: Int, session: String, onAccepted: () -> Unit): String {
             var receipt: JSONObject? = null
             var completion: JSONObject? = null
             while (true) {
-                val frame = receive()
+                val frame = frames.receive()
                 if (frame.opt("id") == id) {
                     receipt = result(frame)
                     onAccepted()
@@ -206,48 +312,39 @@ internal class HermesGatewayAssistant(
                         payload.optString("outcome") in setOf("failed", "interrupted", "cancelled")
                     ) throw HermesTurnException("Your message was received, but no reply could be completed.")
                     return payload.nonEmptyString("text")
-                        ?: throw IOException("Empty assistant reply")
+                        ?: throw HermesTurnException("Hermes completed this turn without a reply.")
                 }
             }
         }
 
-        private fun submit(method: String, params: JSONObject): Int {
+        private fun submit(method: String, params: JSONObject, session: String? = null): Int {
             val id = ++nextId
-            send(JSONObject().put("id", id).put("method", method).put("params", params))
+            val frame = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params)
+            exchange = Exchange(id, session)
+            if (isClosed || !socket.send(frame.toString())) throw HermesTransportException("Hermes WebSocket is closed")
             return id
         }
 
-        private suspend fun receive(): JSONObject {
-            while (true) {
-                val frame = JSONObject(frames.receive())
-                if (!frame.has("method") || !frame.has("id")) return frame
-                send(JSONObject().put("id", frame.get("id")).put(
-                    "error", JSONObject().put("code", -32601).put("message", "Unsupported by Ada"),
-                ))
-            }
-        }
-
         private fun result(frame: JSONObject): JSONObject {
+            hasRpcResponse = true
             if (frame.has("error")) throw HermesRpcRejected()
             return frame.getJSONObject("result")
         }
 
-        private fun send(frame: JSONObject) {
-            if (!socket.send(frame.put("jsonrpc", "2.0").toString())) {
-                throw IOException("Hermes WebSocket is closed")
-            }
-        }
-
         fun close() {
+            disconnect(HermesTransportException("Ada closed the Hermes connection"))
             socket.cancel()
-            frames.cancel()
         }
     }
 
-    private companion object {
-        val client = OkHttpClient.Builder()
+    companion object {
+        private const val coldRpcTimeout = 20_000L
+        private val turnEvents = setOf("message.complete", "plugin.ada-notifications.enable_requested")
+
+        val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)
+            .readTimeout(15, SECONDS)
             .pingInterval(15, SECONDS)
             .build()
     }
