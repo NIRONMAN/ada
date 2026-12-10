@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -254,6 +255,10 @@ private fun AdaScreen(
                         appearance = appearance,
                         onAppearanceChange = onAppearanceChange,
                         sending = state.sending,
+                        modelManagement = if (chat.canManageModels()) {
+                            { HermesModelSettings(chat, state) }
+                        } else null,
+                        modelRequestBusy = state.modelSettings.busy,
                         savedEndpoint = state.endpoint,
                         connection = state.connection,
                         onCheck = { chat.checkHermes() },
@@ -445,6 +450,14 @@ private fun ChatScreen(
             }
         }
 
+        state.chatModelNotice?.let { notice ->
+            Text(
+                notice,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         state.error?.let { error ->
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -644,7 +657,7 @@ private fun ChatComposer(
     onEdit: (String) -> Unit,
     onSend: () -> Unit,
 ) {
-    val enabled = !state.sending
+    val enabled = !state.sending && !state.modelSettings.busy
     val borderColor by animateColorAsState(
         targetValue = if (enabled && state.draft.isNotBlank()) MaterialTheme.colorScheme.outline
         else MaterialTheme.colorScheme.outlineVariant,
@@ -741,6 +754,8 @@ private fun AdaSettings(
     appearance: AdaAppearance,
     onAppearanceChange: (AdaAppearance) -> Unit,
     sending: Boolean,
+    modelManagement: (@Composable () -> Unit)?,
+    modelRequestBusy: Boolean,
     savedEndpoint: String?,
     connection: HermesConnectionStatus,
     onCheck: () -> Unit,
@@ -845,7 +860,7 @@ private fun AdaSettings(
             }
             AdaPrimaryButton(
                 onClick = { error = onSave(endpoint, if (usesSavedEndpoint && !replacingToken) "" else token) },
-                enabled = !sending && (!replacingToken || token.isNotBlank()),
+                enabled = !sending && !modelRequestBusy && (!replacingToken || token.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Save connection")
@@ -862,13 +877,14 @@ private fun AdaSettings(
                 }
                 TextButton(
                     onClick = { error = onForget() },
-                    enabled = !sending,
+                    enabled = !sending && !modelRequestBusy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text("Forget connection", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
+        modelManagement?.invoke()
         AdaSectionCard("Appearance") {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 AdaAppearance.entries.forEachIndexed { index, choice ->
@@ -895,6 +911,82 @@ private fun AdaSettings(
         AdaSectionCard("Ada calls") {
             CallSettings(onCallDemo)
         }
+    }
+}
+
+@Composable
+private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
+    val settings = state.modelSettings
+    val catalog = settings.catalog
+    val selected = catalog?.models?.firstOrNull { it.id == settings.selected }
+    val enabled = !state.sending && !settings.busy
+    var showModels by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.endpoint, state.sessionId, state.sending) {
+        if (!state.sending && settings.catalog == null && settings.status == null) chat.loadModels()
+    }
+
+    AdaSectionCard("Hermes models") {
+        catalog?.defaultModel?.let { Text("Default for new chats: ${it.display}") }
+        catalog?.currentModel?.let { Text("Current in this chat: ${it.display}") }
+        if (catalog?.models?.isNotEmpty() == true) {
+            AdaSecondaryButton(
+                onClick = { showModels = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(selected?.id?.display ?: "Choose model") }
+        }
+        selected?.let { model ->
+            Text(model.availability.label, style = MaterialTheme.typography.bodyMedium)
+            AdaPrimaryButton(
+                onClick = chat::testSelectedModel,
+                enabled = enabled && model.selectable,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Test model") }
+            AdaSecondaryButton(
+                onClick = chat::setSelectedDefault,
+                enabled = enabled && model.selectable && catalog?.defaultModel != model.id,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (settings.confirmDefault) "Confirm default" else "Set as default") }
+            if (catalog?.currentModel != null) {
+                AdaSecondaryButton(
+                    onClick = chat::setSelectedChatModel,
+                    enabled = enabled && model.selectable && catalog.currentModel != model.id,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (settings.chatConfirmation != null) "Confirm chat model" else "Use in this chat") }
+            }
+        }
+        settings.status?.let {
+            Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        TextButton(onClick = { chat.loadModels(refresh = true) }, enabled = enabled) { Text("Refresh models") }
+    }
+    if (showModels && catalog != null) {
+        AlertDialog(
+            onDismissRequest = { showModels = false },
+            title = { Text("Choose a Hermes model") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                    items(catalog.models) { model ->
+                        TextButton(
+                            onClick = {
+                                chat.chooseModel(model.id)
+                                showModels = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(model.id.model)
+                                Text("${model.providerName} · ${model.availability.label}")
+                                if (model.id == catalog.defaultModel) Text("Default for new chats")
+                                if (model.id == catalog.currentModel) Text("Current in this chat")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } },
+        )
     }
 }
 
