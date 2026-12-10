@@ -17,7 +17,7 @@ internal data class ChatSession(
 )
 
 internal interface ChatSessionStore {
-    fun list(scope: String): List<ChatSessionSummary>
+    fun list(scope: String, query: String, offset: Int, limit: Int): List<ChatSessionSummary>
     fun activeId(scope: String): String?
     fun select(scope: String, id: String?)
     fun load(scope: String, id: String): ChatSession?
@@ -60,9 +60,25 @@ internal class AndroidChatSessionStore(context: Context) : SQLiteOpenHelper(cont
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    override fun list(scope: String): List<ChatSessionSummary> = readableDatabase.query(
-        "chats", arrayOf("id", "title"), "scope = ?", arrayOf(scope), null, null, "updated DESC, id",
-    ).use { cursor -> buildList { while (cursor.moveToNext()) add(ChatSessionSummary(cursor.getString(0), cursor.getString(1))) } }
+    override fun list(scope: String, query: String, offset: Int, limit: Int): List<ChatSessionSummary> =
+        readableDatabase.query(
+            "chats", arrayOf("id", "title"), "scope = ?", arrayOf(scope), null, null, "updated DESC, id",
+            if (query.isEmpty()) "$limit OFFSET $offset" else null,
+        ).use { cursor ->
+            buildList {
+                var remainingOffset = if (query.isEmpty()) 0 else offset
+                while (size < limit && cursor.moveToNext()) {
+                    val title = cursor.getString(1)
+                    // Keep the same Unicode case-insensitive search as the chat list.
+                    if (!title.contains(query, ignoreCase = true)) continue
+                    if (remainingOffset > 0) {
+                        remainingOffset--
+                    } else {
+                        add(ChatSessionSummary(cursor.getString(0), title))
+                    }
+                }
+            }
+        }
 
     override fun activeId(scope: String): String? = readableDatabase.query(
         "active_chats", arrayOf("chat_id"), "scope = ?", arrayOf(scope), null, null, null,

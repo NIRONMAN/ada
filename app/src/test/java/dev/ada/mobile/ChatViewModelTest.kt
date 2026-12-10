@@ -161,6 +161,63 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun pagesAllSavedChatsAndSearchesTheirTitlesAcrossPagesWithinTheConnection() {
+        val connection = HermesCredentials(endpoint, "test-key")
+        val credentials = MemoryStore().apply { save(connection) }
+        val sessions = MemorySessions()
+        val total = CHAT_SESSION_PAGE_SIZE * 2 + 3
+        val oldest = ChatSessionSummary("chat-0", "Café plans")
+        val transcript = listOf(Message(Role.USER, "Find a table"))
+        val scope = connection.chatScope()
+        sessions.save(scope, ChatSession(oldest, transcript, gatewayId = "saved-hermes-id"))
+        for (index in 1 until total) {
+            sessions.save(scope, ChatSession(ChatSessionSummary("chat-$index", "Chat $index")))
+        }
+        sessions.select(scope, oldest.id)
+        val otherScope = HermesCredentials(endpoint, "other-key").chatScope()
+        sessions.save(otherScope, ChatSession(ChatSessionSummary("private", "Café plans")))
+        val chat = ChatViewModel(credentials, sessions)
+
+        assertEquals(CHAT_SESSION_PAGE_SIZE, chat.state.value.sessions.size)
+        assertTrue(chat.state.value.hasMoreSessions)
+        assertEquals(oldest, chat.state.value.selectedSession)
+        assertEquals(transcript, chat.state.value.messages)
+        chat.searchChats(" CAFÉ ")
+        assertEquals(listOf(oldest), chat.state.value.sessions)
+        assertFalse(chat.state.value.hasMoreSessions)
+        chat.searchChats("")
+        chat.loadMoreChats()
+        assertEquals(CHAT_SESSION_PAGE_SIZE * 2, chat.state.value.sessions.size)
+        assertTrue(chat.state.value.hasMoreSessions)
+        chat.loadMoreChats()
+        chat.loadMoreChats()
+        assertEquals((total - 1 downTo 0).map { "chat-$it" }, chat.state.value.sessions.map { it.id })
+        assertFalse(chat.state.value.hasMoreSessions)
+    }
+
+    @Test
+    fun savesTheSelectedChatsTitleEvenWhenItIsOutsideTheCurrentHistoryResults() {
+        val credentials = MemoryStore()
+        val sessions = MemorySessions()
+        val chat = ChatViewModel(credentials, sessions) { AdaCallReadiness.READY }
+        assertNull(chat.connectHermes(endpoint, "test-key"))
+        chat.editDraft("Enable notifications")
+        chat.send { error("Unexpected call") }
+        val id = checkNotNull(chat.state.value.sessionId)
+        assertTrue(chat.renameChat(id, "Original title"))
+        chat.searchChats("Different title")
+        assertTrue(chat.state.value.sessions.isEmpty())
+
+        chat.editDraft("Enable notifications")
+        chat.send { error("Unexpected call") }
+
+        assertEquals(id, chat.state.value.sessionId)
+        assertEquals(4, chat.state.value.messages.size)
+        assertTrue(chat.state.value.sessions.isEmpty())
+        assertEquals("Original title", ChatViewModel(credentials, sessions).state.value.selectedSession?.title)
+    }
+
+    @Test
     fun restoresAnInterruptedDraftWithoutSendingIt() {
         val credentials = MemoryStore()
         val connection = HermesCredentials(endpoint, "test-key")
@@ -181,12 +238,19 @@ class ChatViewModelTest {
         private val records = mutableMapOf<Pair<String, String>, ChatSession>()
         private val selected = mutableMapOf<String, String?>()
 
-        override fun list(scope: String) = records.filterKeys { it.first == scope }.values.map { it.summary }.reversed()
+        override fun list(scope: String, query: String, offset: Int, limit: Int) =
+            records.filterKeys { it.first == scope }.values.reversed()
+                .filter { it.summary.title.contains(query, ignoreCase = true) }
+                .map { it.summary }
+                .drop(offset)
+                .take(limit)
         override fun activeId(scope: String) = selected[scope]
         override fun select(scope: String, id: String?) { selected[scope] = id }
         override fun load(scope: String, id: String) = records[scope to id]
         override fun save(scope: String, session: ChatSession) {
-            records[scope to session.summary.id] = session
+            val key = scope to session.summary.id
+            records.remove(key)
+            records[key] = session
             select(scope, session.summary.id)
         }
         override fun rename(scope: String, id: String, title: String) {

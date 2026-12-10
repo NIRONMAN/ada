@@ -8,27 +8,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,11 +28,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -49,6 +41,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,8 +59,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var goalOpenRequest by mutableStateOf(0)
@@ -150,6 +143,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal enum class AdaDestination { CHAT, GOALS, SETTINGS }
+
 @Composable
 private fun AdaScreen(
     chat: ChatViewModel,
@@ -159,142 +154,124 @@ private fun AdaScreen(
     onCallDemo: (String) -> Unit,
 ) {
     val state by chat.state.collectAsStateWithLifecycle()
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showChats by rememberSaveable { mutableStateOf(false) }
-    var showGoals by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(goalOpenRequest) {
-        if (goalOpenRequest > 0) {
-            showGoals = true
-            showSettings = false
-            showChats = false
-        }
+    var destination by rememberSaveable { mutableStateOf(AdaDestination.CHAT) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val screenState = rememberSaveableStateHolder()
+    fun navigate(next: AdaDestination) {
+        focus.clearFocus()
+        destination = next
+        scope.launch { drawer.close() }
     }
-    BackHandler(enabled = showSettings || showChats || showGoals) {
-        showGoals = false
-        showSettings = false
-        showChats = false
+    LaunchedEffect(goalOpenRequest) {
+        if (goalOpenRequest > 0) navigate(AdaDestination.GOALS)
+    }
+    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT) {
+        if (drawer.isOpen) navigate(destination) else navigate(AdaDestination.CHAT)
     }
 
-    Scaffold(
+    ModalNavigationDrawer(
         modifier = Modifier.imePadding(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            AdaHeader(
-                showSettings = showSettings,
-                showChats = showChats,
-                showGoals = showGoals,
-                title = state.sessions.firstOrNull { it.id == state.sessionId }?.title ?: "Ada",
-                chatsEnabled = state.endpoint != null && !state.sending,
-                connection = state.connection,
-                onNavigate = {
-                    when {
-                        showGoals -> showGoals = false
-                        showChats -> showChats = false
-                        else -> showSettings = !showSettings
-                    }
-                },
-                onChats = { showChats = true },
-                onGoals = { showGoals = true },
-            )
-        },
-    ) { padding ->
-        Box(
-            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            val content = Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 20.dp)
-            if (showGoals) {
-                GoalsScreen(modifier = content)
-            } else if (showSettings) {
-                AdaSettings(
-                    modifier = content,
-                    appearance = appearance,
-                    onAppearanceChange = onAppearanceChange,
-                    sending = state.sending,
-                    savedEndpoint = state.endpoint,
-                    connection = state.connection,
-                    onCheck = { chat.checkHermes() },
-                    onRevealToken = chat::savedToken,
-                    onForget = chat::forgetHermes,
-                    onCallDemo = onCallDemo,
-                    onSave = { endpoint, token ->
-                        chat.connectHermes(endpoint, token).also {
-                            if (it == null) {
-                                chat.checkHermes()
-                                showSettings = false
-                            }
-                        }
-                    },
-                )
-            } else if (showChats) {
-                ChatHistoryScreen(
-                    sessions = state.sessions,
-                    selected = state.sessionId,
-                    modifier = content,
-                    onNew = { chat.newChat().also { if (it) showChats = false } },
-                    onOpen = { id -> chat.selectChat(id).also { if (it) showChats = false } },
+        drawerState = drawer,
+        drawerContent = {
+            ModalDrawerSheet(Modifier.widthIn(max = 340.dp)) {
+                ChatDrawer(
+                    state = state,
+                    destination = destination,
+                    isOpen = drawer.isOpen,
+                    onChat = { navigate(AdaDestination.CHAT) },
+                    onGoals = { navigate(AdaDestination.GOALS) },
+                    onSettings = { navigate(AdaDestination.SETTINGS) },
+                    onClose = { navigate(destination) },
+                    onNew = { chat.newChat().also { if (it) navigate(AdaDestination.CHAT) } },
+                    onOpen = { id -> chat.selectChat(id).also { if (it) navigate(AdaDestination.CHAT) } },
+                    onSearch = chat::searchChats,
+                    onLoadMore = chat::loadMoreChats,
                     onRename = chat::renameChat,
                     onDelete = chat::deleteChat,
                 )
-            } else {
-                ChatScreen(chat, state, content, onCallDemo) { showSettings = true }
+            }
+        },
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                AdaHeader(
+                    title = when (destination) {
+                        AdaDestination.CHAT -> state.selectedSession?.title ?: "Ada"
+                        AdaDestination.GOALS -> "Goals"
+                        AdaDestination.SETTINGS -> "Settings"
+                    },
+                    connection = state.connection.takeIf { destination == AdaDestination.CHAT },
+                    onMenu = {
+                        focus.clearFocus()
+                        scope.launch { drawer.open() }
+                    },
+                )
+            },
+        ) { padding ->
+            Box(
+                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                val content = Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 20.dp)
+                when (destination) {
+                    AdaDestination.CHAT -> screenState.SaveableStateProvider("chat") {
+                        ChatScreen(chat, state, content, onCallDemo) { navigate(AdaDestination.SETTINGS) }
+                    }
+                    AdaDestination.GOALS -> GoalsScreen(modifier = content)
+                    AdaDestination.SETTINGS -> AdaSettings(
+                        modifier = content,
+                        appearance = appearance,
+                        onAppearanceChange = onAppearanceChange,
+                        sending = state.sending,
+                        savedEndpoint = state.endpoint,
+                        connection = state.connection,
+                        onCheck = { chat.checkHermes() },
+                        onRevealToken = chat::savedToken,
+                        onForget = chat::forgetHermes,
+                        onCallDemo = onCallDemo,
+                        onSave = { endpoint, token ->
+                            chat.connectHermes(endpoint, token).also {
+                                if (it == null) {
+                                    chat.checkHermes()
+                                    navigate(AdaDestination.CHAT)
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AdaHeader(
-    showSettings: Boolean,
-    showChats: Boolean,
-    showGoals: Boolean,
-    title: String,
-    chatsEnabled: Boolean,
-    connection: HermesConnectionStatus,
-    onNavigate: () -> Unit,
-    onChats: () -> Unit,
-    onGoals: () -> Unit,
-) {
-    val inChat = !showSettings && !showChats && !showGoals
+private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
         ))) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row(
-                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!inChat) {
-                        IconButton(onClick = onNavigate) {
-                            Icon(painterResource(R.drawable.ic_back), contentDescription = "Back to chat")
-                        }
-                    } else {
-                        AdaMark(42.dp)
+                    IconButton(onClick = onMenu) {
+                        Icon(painterResource(R.drawable.ic_menu), contentDescription = "Open menu")
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            when {
-                                showGoals -> "Goals"
-                                showSettings -> "Settings"
-                                showChats -> "Chats"
-                                else -> title
-                            },
+                            title,
                             modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (inChat) {
-                            ConnectionStatusPill(connection)
-                        }
-                    }
-                    if (inChat) {
-                        TextButton(onClick = onGoals) { Text("Goals") }
-                        TextButton(onClick = onChats, enabled = chatsEnabled) { Text("Chats") }
-                        FilledTonalIconButton(onClick = onNavigate) {
-                            Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
+                        if (connection != null) {
+                            HermesConnectionLabel(connection)
                         }
                     }
                 }
@@ -305,30 +282,19 @@ private fun AdaHeader(
 }
 
 @Composable
-private fun ConnectionStatusPill(status: HermesConnectionStatus) {
-    val colors = MaterialTheme.colorScheme
-    val (label, tint, background) = when (status) {
-        HermesConnectionStatus.NOT_CONFIGURED -> Triple("Set up a connection", colors.onSurfaceVariant, colors.surfaceVariant)
-        HermesConnectionStatus.UNVERIFIED -> Triple("Connection unconfirmed", colors.onSurfaceVariant, colors.surfaceVariant)
-        HermesConnectionStatus.CHECKING -> Triple("Connecting", colors.onPrimaryContainer, colors.primaryContainer)
-        HermesConnectionStatus.CONNECTED -> Triple("Connected", colors.onTertiaryContainer, colors.tertiaryContainer)
-        HermesConnectionStatus.CHECK_FAILED -> Triple("Connection unconfirmed", colors.onErrorContainer, colors.errorContainer)
-        HermesConnectionStatus.TOKEN_REJECTED -> Triple("Token rejected", colors.onErrorContainer, colors.errorContainer)
-    }
-    Surface(shape = CircleShape, color = background, contentColor = tint) {
-        Row(
-            Modifier.padding(horizontal = 9.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (status == HermesConnectionStatus.CHECKING) {
-                CircularProgressIndicator(Modifier.size(10.dp), color = tint, strokeWidth = 1.5.dp)
-            } else {
-                Box(Modifier.size(6.dp).background(tint, CircleShape))
-            }
-            Text(label, style = MaterialTheme.typography.labelSmall)
-        }
-    }
+private fun HermesConnectionLabel(status: HermesConnectionStatus) {
+    Text(
+        when (status) {
+            HermesConnectionStatus.NOT_CONFIGURED -> "Connect an assistant"
+            HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
+            HermesConnectionStatus.CHECKING -> "Connecting to Hermes…"
+            HermesConnectionStatus.CONNECTED -> "Connected to Hermes"
+            HermesConnectionStatus.TOKEN_REJECTED -> "Hermes token rejected"
+        },
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -343,13 +309,6 @@ private fun ChatScreen(
     chat: ChatViewModel, state: ChatState, modifier: Modifier,
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(state.sessionId, state.messages.size, state.sending) {
-        if (state.messages.isNotEmpty()) {
-            listState.scrollToItem(if (state.sending) state.messages.size else state.messages.lastIndex)
-        }
-    }
-
     Column(modifier) {
         if (state.messages.isEmpty()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -367,16 +326,15 @@ private fun ChatScreen(
                         style = MaterialTheme.typography.displaySmall,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        if (state.endpoint == null) "Connect an assistant to start a conversation."
-                        else "Ada sends your messages to your connected assistant.",
-                        modifier = Modifier.widthIn(max = 300.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
                     if (state.endpoint == null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Connect an assistant to start a conversation.",
+                            modifier = Modifier.widthIn(max = 300.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                         Spacer(Modifier.height(20.dp))
                         Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text("Connect an assistant")
@@ -385,33 +343,8 @@ private fun ChatScreen(
                 }
             }
         } else {
-            val hasReply = state.messages.last().role == Role.ASSISTANT
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                items(if (hasReply) state.messages.dropLast(1) else state.messages) { message ->
-                    MessageBubble(message)
-                }
-                val replyIndex = state.messages.size - if (hasReply) 1 else 0
-                if (state.sending || hasReply) item(key = "reply-$replyIndex") {
-                    AnimatedContent(
-                        targetState = state,
-                        contentKey = { it.sending },
-                        transitionSpec = {
-                            (fadeIn(tween(250, delayMillis = 100)) togetherWith fadeOut(tween(290))).using(null)
-                        },
-                        label = "Chat reply",
-                    ) { turn ->
-                        if (turn.sending) {
-                            AdaReplyLoader(turn.connection == HermesConnectionStatus.CHECKING, turn.replyAccepted)
-                        } else {
-                            MessageBubble(turn.messages.last())
-                        }
-                    }
-                }
+            key(state.sessionId) {
+                ChatTranscript(state.messages, state.sending, Modifier.weight(1f).fillMaxWidth())
             }
         }
 
@@ -445,78 +378,60 @@ private fun ChatScreen(
 }
 
 @Composable
-private fun AdaReplyLoader(connecting: Boolean, accepted: Boolean) {
-    var takingLonger by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(12_000)
-        takingLonger = true
-    }
-    Surface(
-        modifier = Modifier.width(248.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 10.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: Modifier) {
+    val listState = rememberLazyListState()
+    val itemCount = messages.size + if (sending) 1 else 0
+    var previousItemCount by remember { mutableIntStateOf(itemCount) }
+    SideEffect {
+        // Stable keys keep the reader's position. When already at the bottom, follow new items.
+        if (itemCount != previousItemCount &&
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         ) {
-            AdaReplyDots(connecting)
-            Text(
-                when {
-                    connecting && takingLonger -> "Still connecting…"
-                    connecting -> "Connecting…"
-                    takingLonger -> "Still waiting for a reply…"
-                    accepted -> "Preparing a reply…"
-                    else -> "Waiting for a reply…"
-                },
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            listState.requestScrollToItem(0)
+        }
+        previousItemCount = itemCount
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        reverseLayout = true,
+        contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
+    ) {
+        items(count = itemCount, key = { itemCount - 1 - it }) { position ->
+            val index = itemCount - 1 - position
+            if (index == messages.size) TypingIndicator() else MessageBubble(messages[index])
         }
     }
 }
 
 @Composable
-private fun AdaReplyDots(connecting: Boolean) {
-    val pulse = rememberInfiniteTransition(label = "Connecting pulse").animateFloat(
+private fun TypingIndicator() {
+    val phase by rememberInfiniteTransition(label = "Typing").animateFloat(
         initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1_100, easing = LinearEasing)),
-        label = "Pulse phase",
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1_200, easing = LinearEasing)),
+        label = "Dot rhythm",
     )
-    val pulseStrength = animateFloatAsState(if (connecting) 1f else 0f, tween(240), label = "Pulse strength")
-    val rotation = if (connecting) null else {
-        rememberInfiniteTransition(label = "Waiting rotation").animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(3_200, easing = LinearEasing)),
-            label = "Dot angle",
-        )
-    }
-    val plum = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(54.dp)) {
-        val pulseAlpha = 1f - pulseStrength.value * .34f * (1f - cos(pulse.value))
-        rotate(rotation?.value ?: 0f) {
-            for (ring in replyDotRings) {
-                for (index in 0 until ring.count) {
-                    val angle = ring.offset + (2 * PI * index / ring.count).toFloat()
-                    val radius = size.minDimension * ring.radius
-                    drawCircle(
-                        color = plum,
-                        radius = (1f + (index % 5) * .24f).dp.toPx(),
-                        center = center + Offset(cos(angle) * radius, sin(angle) * radius),
-                        alpha = (.68f + .28f * sin(angle)) * pulseAlpha,
-                    )
-                }
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 5.dp, bottomEnd = 18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.semantics {
+            contentDescription = "Waiting for a reply"
+            liveRegion = LiveRegionMode.Polite
+        },
+    ) {
+        Canvas(Modifier.padding(horizontal = 14.dp, vertical = 12.dp).size(width = 30.dp, height = 8.dp)) {
+            val radius = 3.dp.toPx()
+            repeat(3) { dot ->
+                val pulse = (1 + cos((phase - dot * .18f) * 2 * PI)).toFloat() / 2
+                drawCircle(tint, radius, Offset(radius + dot * 12.dp.toPx(), center.y), alpha = .38f + .62f * pulse)
             }
         }
     }
 }
-
-private data class ReplyDotRing(val count: Int, val radius: Float, val offset: Float)
-
-private val replyDotRings = listOf(ReplyDotRing(16, .37f, 0f), ReplyDotRing(12, .22f, .24f))
 
 @Composable
 private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () -> Unit) {
@@ -667,7 +582,7 @@ private fun AdaSettings(
             }
         }
         SettingsCard("Hermes connection") {
-            ConnectionStatusPill(connection)
+            HermesConnectionLabel(connection)
             Text(
                 "Ada saves your connection securely on this device.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

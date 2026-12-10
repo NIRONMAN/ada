@@ -26,8 +26,15 @@ internal data class ChatState(
     val error: String? = null,
     val notificationRequest: String? = null,
     val sessions: List<ChatSessionSummary> = emptyList(),
-    val sessionId: String? = null,
-)
+    val historyQuery: String = "",
+    val hasMoreSessions: Boolean = false,
+    val historyError: String? = null,
+    val selectedSession: ChatSessionSummary? = null,
+) {
+    val sessionId: String? get() = selectedSession?.id
+}
+
+internal const val CHAT_SESSION_PAGE_SIZE = 20
 
 internal enum class AdaCallReadiness { UNAVAILABLE, NOTIFICATIONS_OFF, CALLS_OFF, READY }
 
@@ -64,6 +71,42 @@ internal class ChatViewModel(
 
     fun newChat() = selectChat(null)
 
+    fun searchChats(query: String) {
+        if (query == state.value.historyQuery) return
+        mutableState.value = state.value.copy(
+            historyQuery = query, sessions = emptyList(), hasMoreSessions = false,
+        )
+        refreshChats()
+    }
+
+    fun loadMoreChats() {
+        val current = state.value
+        if (current.historyError != null) {
+            val limit = if (current.hasMoreSessions) current.sessions.size + CHAT_SESSION_PAGE_SIZE
+                else maxOf(CHAT_SESSION_PAGE_SIZE, current.sessions.size)
+            readChats(emptyList(), limit)
+        } else if (current.hasMoreSessions) {
+            readChats(current.sessions, CHAT_SESSION_PAGE_SIZE)
+        }
+    }
+
+    private fun refreshChats() = readChats(emptyList(), maxOf(CHAT_SESSION_PAGE_SIZE, state.value.sessions.size))
+
+    private fun readChats(previous: List<ChatSessionSummary>, limit: Int) {
+        val scope = sessionScope ?: return
+        val current = state.value
+        try {
+            val page = sessions.list(scope, current.historyQuery.trim(), previous.size, limit + 1)
+            mutableState.value = current.copy(
+                sessions = previous + page.take(limit),
+                hasMoreSessions = page.size > limit,
+                historyError = null,
+            )
+        } catch (_: Exception) {
+            mutableState.value = current.copy(historyError = "Couldn’t load saved chats.")
+        }
+    }
+
     fun selectChat(id: String?): Boolean = changeSessions("Could not open that chat.") { scope ->
         if (id != null && id == state.value.sessionId) return@changeSessions
         val session = id?.let { checkNotNull(sessions.load(scope, it)) }
@@ -77,16 +120,18 @@ internal class ChatViewModel(
         return changeSessions("Could not rename that chat.") { scope ->
             sessions.rename(scope, id, clean)
             mutableState.value = state.value.copy(
-                sessions = state.value.sessions.map { if (it.id == id) it.copy(title = clean) else it },
+                selectedSession = state.value.selectedSession?.let { if (it.id == id) it.copy(title = clean) else it },
                 error = null,
             )
+            refreshChats()
         }
     }
 
     fun deleteChat(id: String): Boolean = changeSessions("Could not delete that chat from this phone.") { scope ->
         sessions.delete(scope, id)
         if (state.value.sessionId == id) showSession(null)
-        mutableState.value = state.value.copy(sessions = state.value.sessions.filterNot { it.id == id }, error = null)
+        mutableState.value = state.value.copy(error = null)
+        refreshChats()
     }
 
     private inline fun changeSessions(error: String, change: (String) -> Unit): Boolean {
@@ -104,7 +149,7 @@ internal class ChatViewModel(
     private fun showSession(session: ChatSession?) {
         gatewaySessionId = session?.gatewayId
         mutableState.value = state.value.copy(
-            sessionId = session?.summary?.id,
+            selectedSession = session?.summary,
             messages = session?.messages.orEmpty(),
             draft = session?.pendingDraft.orEmpty(),
             notificationRequest = null,
@@ -117,7 +162,7 @@ internal class ChatViewModel(
     private fun saveTurn(messages: List<Message>, pendingDraft: String? = null) {
         val scope = sessionScope ?: return
         val current = state.value
-        val summary = current.sessions.firstOrNull { it.id == current.sessionId } ?: ChatSessionSummary(
+        val summary = current.selectedSession ?: ChatSessionSummary(
             UUID.randomUUID().toString(),
             (messages.firstOrNull()?.text ?: checkNotNull(pendingDraft))
                 .trim().lineSequence().first().take(72),
@@ -127,10 +172,8 @@ internal class ChatViewModel(
         } catch (_: Exception) {
             throw ChatSaveException()
         }
-        mutableState.value = current.copy(
-            sessionId = summary.id,
-            sessions = listOf(summary) + current.sessions.filterNot { it.id == summary.id },
-        )
+        mutableState.value = current.copy(selectedSession = summary)
+        refreshChats()
     }
 
     fun checkHermes(showProgress: Boolean = true) {
@@ -256,8 +299,8 @@ internal class ChatViewModel(
             draft = draft,
         )
         val scope = sessionScope ?: return
+        refreshChats()
         changeSessions("Could not restore saved chats on this phone.") {
-            mutableState.value = state.value.copy(sessions = sessions.list(scope))
             sessions.activeId(scope)?.let { id -> showSession(sessions.load(scope, id)) }
         }
     }

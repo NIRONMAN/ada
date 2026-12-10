@@ -29,15 +29,15 @@ Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open the **Settings** gear in the top-right corner. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
+Open the menu and choose **Settings**. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
 
-Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The connection pill reflects the latest gateway check or chat request. You can start drafting while Ada checks the connection. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
+Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The connection status reflects the latest gateway check or chat request. You can start drafting while Ada checks the connection. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
 
-Open **Chats** to start a fresh conversation, search chat titles, and reopen, rename, or delete chats on this phone. Ada restores your last open chat when you relaunch the app. A send interrupted before Ada saved a reply can be restored as a draft for you to review.
+Open the menu to start a **New chat** or reopen a conversation under **Saved chats**. Choose **Load older chats** to see the next page, or search titles across all saved chats for the current connection. Each chat’s options let you rename it or delete it from the phone. Ada restores your last open chat when you relaunch the app. A send interrupted before Ada saved a reply can be restored as a draft for you to review.
 
 Ada keeps the visible transcripts in private app storage, excluded from Android backups. Each history belongs to the exact URL and token used to create it. The TUI gateway keeps the assistant’s context under the saved Hermes session ID. With chat completions, Ada sends the selected conversation with each request.
 
-The Chats list contains conversations saved by Ada on this phone. Rename and Delete from phone affect Ada’s history. Manage server copies and chats started in other Hermes clients from Hermes itself.
+Manage server copies and chats started in other Hermes clients from Hermes itself.
 
 ## Milestones
 
