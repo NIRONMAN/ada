@@ -64,10 +64,12 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var goalOpenRequest by mutableStateOf(0)
+    private var updateOpenRequest by mutableStateOf(0)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.action == GoalNotifications.OPEN_GOALS) goalOpenRequest++
+        if (intent.action == AdaUpdates.OPEN_UPDATES) updateOpenRequest++
     }
 
     private val chat by viewModels<ChatViewModel> {
@@ -91,6 +93,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         createAdaNotificationChannel(this)
         if (intent.action == GoalNotifications.OPEN_GOALS) goalOpenRequest++
+        if (intent.action == AdaUpdates.OPEN_UPDATES) updateOpenRequest++
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         val onboarding = getSharedPreferences("permission_onboarding", MODE_PRIVATE)
         setContent {
@@ -110,6 +113,7 @@ class MainActivity : ComponentActivity() {
                     AdaScreen(
                         chat = chat,
                         goalOpenRequest = goalOpenRequest,
+                        updateOpenRequest = updateOpenRequest,
                         appearance = appearance,
                         onAppearanceChange = { choice ->
                             appearance = choice
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
                         onCallDemo = { body -> startActivity(AdaCallActivity.intent(this, body)) },
                     )
                     LaunchedEffect(Unit) {
+                        AdaUpdates(this@MainActivity).scheduleChecks()
                         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             NotificationEnrollment(this@MainActivity).reconcile()
                             GoalSharing(this@MainActivity).enqueue(keepExisting = true)
@@ -149,6 +154,7 @@ internal enum class AdaDestination { CHAT, GOALS, SETTINGS }
 private fun AdaScreen(
     chat: ChatViewModel,
     goalOpenRequest: Int,
+    updateOpenRequest: Int,
     appearance: AdaAppearance,
     onAppearanceChange: (AdaAppearance) -> Unit,
     onCallDemo: (String) -> Unit,
@@ -166,6 +172,9 @@ private fun AdaScreen(
     }
     LaunchedEffect(goalOpenRequest) {
         if (goalOpenRequest > 0) navigate(AdaDestination.GOALS)
+    }
+    LaunchedEffect(updateOpenRequest) {
+        if (updateOpenRequest > 0) navigate(AdaDestination.SETTINGS)
     }
     BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT || state.profileTranscript != null) {
         when {
@@ -696,6 +705,7 @@ private fun AdaSettings(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        SettingsCard("App updates") { AdaUpdateControls() }
         SettingsCard("Appearance") {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 AdaAppearance.entries.forEachIndexed { index, choice ->

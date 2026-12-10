@@ -18,7 +18,13 @@ In **Settings → Appearance**, choose **System**, **Light**, or **Dark**. Ada f
 
 Download `Ada.apk` from [the latest GitHub release](https://github.com/NIRONMAN/ada/releases/latest). The signed release supports Android 8.0 or newer and includes Firebase configuration. Switching from an earlier debug APK requires a fresh install and removes Ada’s saved settings. Updates signed with the same release key install in place.
 
+Install the first release with in-app updates manually over your existing signed Ada installation. After that, use **Settings → App updates → Check for updates** or tap **Update** on an Ada update notification. Ada also checks GitHub in the background roughly twice a day, subject to Android’s scheduling. Each installation starts with an **Update** tap.
+
+On the first update, Android may ask you to enable **Allow from this source** for Ada. Return to Ada to let the download continue. If Android also asks you to confirm the installation, tap **Continue** in the notification or **Continue installation** in Ada’s settings. After installation, tap **Open Ada** in the completion notification or use the app icon.
+
 GitHub Actions checks pull requests and publishes the signed APK when the current `main` commit passes. Publishing uses the Actions secrets `ADA_FIREBASE_CONFIG` (the Android `google-services.json`), `ADA_RELEASE_KEYSTORE` (base64 PKCS#12 with alias `ada`), and `ADA_RELEASE_PASSWORD`. Keep a private backup of the signing key and password for future updates.
+
+Published tags end in `-v<versionCode>`, where the number comes from the signed APK. CI assigns the next build number from the latest release. Rerunning only publication skips an already published or superseded APK. Rerunning the build assigns the next number if the commit is still current on `main`.
 
 ## Run the chat foundation
 

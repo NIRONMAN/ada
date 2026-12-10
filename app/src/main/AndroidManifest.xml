@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- Users grant this special access from Android Settings. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -30,6 +32,13 @@
             </intent-filter>
         </service>
         <receiver android:name=".DeclineAdaCallReceiver" android:exported="false" />
+        <receiver android:name=".AdaUpdateReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <activity android:name=".AdaUpdateActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".AdaCallActivity" android:exported="false"
             android:excludeFromRecents="true" android:showWhenLocked="true"
             android:turnScreenOn="true" />

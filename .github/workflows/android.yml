@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: android-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Serialize main through publication so a running release keeps its version reservation.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -41,7 +42,15 @@ jobs:
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Build release APK
         if: github.event_name == 'push'
-        run: ./gradlew --no-daemon :app:lintRelease :app:assembleRelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          source .github/scripts/android-version.sh
+          previous=$(latest_ada_version)
+          version=$((previous + 1))
+          (( version <= 2100000000 ))
+          ./gradlew --no-daemon -PadaVersionCode="$version" :app:lintRelease :app:assembleRelease
       - name: Sign and verify release APK
         if: github.event_name == 'push'
         env:
@@ -60,11 +69,17 @@ jobs:
           "$build_tools/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "${RUNNER_TEMP}/Ada-aligned.apk"
           "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias ada --ks-pass env:ADA_RELEASE_PASSWORD --out app/build/outputs/apk/release/Ada.apk "${RUNNER_TEMP}/Ada-aligned.apk"
           "$build_tools/apksigner" verify app/build/outputs/apk/release/Ada.apk
+          "$build_tools/aapt" dump badging app/build/outputs/apk/release/Ada.apk > "$RUNNER_TEMP/ada-badging.txt"
+          sed -n "1s/^package: name='dev.ada.mobile' versionCode='\([0-9]*\)'.*/\1/p" \
+            "$RUNNER_TEMP/ada-badging.txt" > app/build/outputs/apk/release/version-code.txt
+          test -s app/build/outputs/apk/release/version-code.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push'
         with:
           name: ada-apk
-          path: app/build/outputs/apk/release/Ada.apk
+          path: |
+            app/build/outputs/apk/release/Ada.apk
+            app/build/outputs/apk/release/version-code.txt
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -77,9 +92,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: ada-apk
+          path: ${{ runner.temp }}/ada-release
       - name: Publish latest APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,10 +115,19 @@ jobs:
             exit 0
           fi
 
-          tag="ada-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          gh release create "$tag" Ada.apk --draft --target "$GITHUB_SHA" \
+          source .github/scripts/android-version.sh
+          version=$(cat "$RUNNER_TEMP/ada-release/version-code.txt")
+          [[ "$version" =~ ^[1-9][0-9]*$ ]]
+          previous=$(latest_ada_version)
+          if (( version <= previous )); then
+            echo 'This APK is already published or superseded. Rerun the build job to make a newer APK.'
+            exit 0
+          fi
+
+          tag="ada-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-v$version"
+          gh release create "$tag" "$RUNNER_TEMP/ada-release/Ada.apk" --draft --target "$GITHUB_SHA" \
             --title 'Ada Android APK' \
-            --notes "Signed Ada release APK for commit $GITHUB_SHA. Android 8.0 or newer. Updating from an older debug APK requires reinstalling Ada."
+            --notes "Signed Ada Android build $version for commit $GITHUB_SHA. Android 8.0 or newer. Updating from an older debug APK requires reinstalling Ada."
 
           if ! is_current_main; then
             echo 'A newer commit arrived during upload. Skipping publication.'
