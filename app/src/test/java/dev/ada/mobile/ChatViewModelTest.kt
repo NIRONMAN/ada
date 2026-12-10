@@ -234,6 +234,21 @@ class ChatViewModelTest {
         assertNotNull(chat.state.value.error)
     }
 
+    @Test
+    fun reportsHttpsCompletionsConnectionsAsUnsupportedForProfileHistory() {
+        val chat = ChatViewModel(MemoryStore(), MemorySessions())
+        assertNull(chat.connectHermes("https://hermes.example.test/v1/chat/completions", "test-key"))
+
+        chat.openProfileHistory()
+
+        assertTrue(chat.state.value.profileHistory.unsupported)
+        assertEquals(
+            "HTTPS Chat Completions doesn’t expose Hermes profile history.",
+            chat.state.value.profileHistory.unsupportedReason,
+        )
+        assertNull(chat.state.value.profileHistory.error)
+    }
+
     internal class MemorySessions : ChatSessionStore {
         private val records = mutableMapOf<Pair<String, String>, ChatSession>()
         private val selected = mutableMapOf<String, String?>()
@@ -244,6 +259,8 @@ class ChatViewModelTest {
                 .map { it.summary }
                 .drop(offset)
                 .take(limit)
+        override fun gatewayIds(scope: String) =
+            records.filterKeys { it.first == scope }.values.mapNotNull { it.gatewayId }.toSet()
         override fun activeId(scope: String) = selected[scope]
         override fun select(scope: String, id: String?) { selected[scope] = id }
         override fun load(scope: String, id: String) = records[scope to id]

@@ -30,9 +30,31 @@ internal data class ChatState(
     val hasMoreSessions: Boolean = false,
     val historyError: String? = null,
     val selectedSession: ChatSessionSummary? = null,
+    val profileHistory: ProfileHistory = ProfileHistory(),
+    val profileTranscript: ProfileTranscript? = null,
 ) {
     val sessionId: String? get() = selectedSession?.id
 }
+
+internal data class ProfileHistory(
+    val chats: List<HermesHistoryChat> = emptyList(),
+    val nextCursor: String? = null,
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val unsupported: Boolean = false,
+    val unsupportedReason: String? = null,
+)
+
+internal data class ProfileTranscript(
+    val chat: HermesHistoryChat,
+    val messages: List<Message> = emptyList(),
+    val nextCursor: String? = null,
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val unsupported: Boolean = false,
+)
 
 internal const val CHAT_SESSION_PAGE_SIZE = 20
 
@@ -51,6 +73,9 @@ internal class ChatViewModel(
     private var credentials: HermesCredentials? = null
     private var sessionScope: String? = null
     private var gatewaySessionId: String? = null
+    private var profileHistoryJob: Job? = null
+    private var profileTranscriptJob: Job? = null
+    private var profileChats = emptyList<HermesHistoryChat>()
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
 
@@ -107,7 +132,124 @@ internal class ChatViewModel(
         }
     }
 
+    fun openProfileHistory() {
+        val history = state.value.profileHistory
+        if (!history.loaded && !history.loading && history.error == null && !history.unsupported) {
+            loadProfileHistory()
+        }
+    }
+
+    fun loadProfileHistory(refresh: Boolean = false) {
+        val scope = sessionScope ?: return
+        val current = state.value.profileHistory
+        if (current.loading || current.unsupported) return
+        val gateway = assistant as? HermesGatewayAssistant
+        if (gateway == null) {
+            updateProfileHistory(current.copy(
+                unsupported = true,
+                unsupportedReason = "HTTPS Chat Completions doesn’t expose Hermes profile history.",
+            ))
+            return
+        }
+        val cursor = current.nextCursor.takeUnless { refresh }
+        if (current.loaded && cursor == null && !refresh && current.error == null) return
+        updateProfileHistory(current.copy(loading = true, error = null))
+        profileHistoryJob = viewModelScope.launch {
+            try {
+                val page = gateway.listStoredChats(cursor)
+                check(cursor == null || cursor != page.nextCursor)
+                val localIds = sessions.gatewayIds(scope)
+                val previous = profileChats.takeUnless { cursor == null }.orEmpty()
+                profileChats = (previous + page.chats).distinctBy { it.id }
+                updateProfileHistory(ProfileHistory(
+                    chats = profileChats.withoutLocalMatches(localIds),
+                    nextCursor = page.nextCursor,
+                    loaded = true,
+                ))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val latest = state.value.profileHistory
+                val unsupported = failure.isHistoryUnsupported()
+                updateProfileHistory(latest.copy(
+                    loading = false,
+                    unsupported = unsupported,
+                    unsupportedReason = if (unsupported) "This Hermes gateway doesn’t support profile history."
+                    else latest.unsupportedReason,
+                    error = if (unsupported) null
+                    else failure.historyError("Couldn’t load Hermes profile chats."),
+                ))
+            }
+        }
+    }
+
+    private fun updateProfileHistory(history: ProfileHistory) {
+        mutableState.value = state.value.copy(profileHistory = history)
+    }
+
+    private fun refreshProfileMatches(scope: String) {
+        val history = state.value.profileHistory
+        if (profileChats.isEmpty()) return
+        try {
+            updateProfileHistory(history.copy(chats = profileChats.withoutLocalMatches(sessions.gatewayIds(scope))))
+        } catch (_: Exception) {
+            updateProfileHistory(history.copy(chats = emptyList(), error = "Couldn’t match your saved Ada chats."))
+        }
+    }
+
+    fun openProfileTranscript(id: String): Boolean {
+        val chat = state.value.profileHistory.chats.firstOrNull { it.id == id } ?: return false
+        closeProfileTranscript()
+        mutableState.value = state.value.copy(profileTranscript = ProfileTranscript(chat))
+        loadProfileTranscript()
+        return true
+    }
+
+    fun loadProfileTranscript() {
+        val current = state.value.profileTranscript ?: return
+        val gateway = assistant as? HermesGatewayAssistant ?: return
+        if (current.loading || current.unsupported || (current.loaded && current.nextCursor == null)) return
+        updateProfileTranscript(current.copy(loading = true, error = null))
+        profileTranscriptJob = viewModelScope.launch {
+            try {
+                val page = gateway.readStoredTranscript(current.chat.id, current.nextCursor)
+                check(page.reset || current.nextCursor == null || current.nextCursor != page.nextCursor)
+                val latest = state.value.profileTranscript
+                if (latest?.chat?.id != current.chat.id) return@launch
+                updateProfileTranscript(latest.copy(
+                    messages = page.messages + latest.messages.takeUnless { page.reset }.orEmpty(),
+                    nextCursor = page.nextCursor,
+                    loaded = true,
+                    loading = false,
+                    error = null,
+                ))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val latest = state.value.profileTranscript
+                if (latest?.chat?.id != current.chat.id) return@launch
+                updateProfileTranscript(latest.copy(
+                    loading = false,
+                    unsupported = failure.isHistoryUnsupported(),
+                    error = if (failure.isHistoryUnsupported()) null
+                        else failure.historyError("Couldn’t load this Hermes transcript."),
+                ))
+            }
+        }
+    }
+
+    fun closeProfileTranscript() {
+        profileTranscriptJob?.cancel()
+        profileTranscriptJob = null
+        if (state.value.profileTranscript != null) updateProfileTranscript(null)
+    }
+
+    private fun updateProfileTranscript(transcript: ProfileTranscript?) {
+        mutableState.value = state.value.copy(profileTranscript = transcript)
+    }
+
     fun selectChat(id: String?): Boolean = changeSessions("Could not open that chat.") { scope ->
+        closeProfileTranscript()
         if (id != null && id == state.value.sessionId) return@changeSessions
         val session = id?.let { checkNotNull(sessions.load(scope, it)) }
         sessions.select(scope, id)
@@ -129,6 +271,7 @@ internal class ChatViewModel(
 
     fun deleteChat(id: String): Boolean = changeSessions("Could not delete that chat from this phone.") { scope ->
         sessions.delete(scope, id)
+        refreshProfileMatches(scope)
         if (state.value.sessionId == id) showSession(null)
         mutableState.value = state.value.copy(error = null)
         refreshChats()
@@ -173,6 +316,7 @@ internal class ChatViewModel(
             throw ChatSaveException()
         }
         mutableState.value = current.copy(selectedSession = summary)
+        refreshProfileMatches(scope)
         refreshChats()
     }
 
@@ -286,6 +430,10 @@ internal class ChatViewModel(
 
     private fun applyConnection(updated: HermesCredentials?, connection: Assistant?) {
         cancelConnectionCheck()
+        profileHistoryJob?.cancel()
+        profileHistoryJob = null
+        profileChats = emptyList()
+        closeProfileTranscript()
         (assistant as? AutoCloseable)?.close()
         handledNotificationRequests.clear()
         val draft = state.value.draft.takeIf { credentials == null && updated != null }.orEmpty()
@@ -318,7 +466,7 @@ internal class ChatViewModel(
     fun send(onCallDemo: (String) -> Unit) {
         val current = state.value
         val text = current.draft.trim()
-        if (text.isEmpty() || current.sending) return
+        if (text.isEmpty() || current.sending || current.profileTranscript != null) return
         val history = current.messages + Message(Role.USER, text)
         val activeAssistant = assistant
         val demo = if (activeAssistant is HermesGatewayAssistant) null else parseCallDemo(text)
@@ -433,6 +581,15 @@ internal class ChatViewModel(
         false
     }
 }
+
+private fun List<HermesHistoryChat>.withoutLocalMatches(localIds: Set<String>): List<HermesHistoryChat> =
+    filterNot { chat -> chat.gatewayIds.any { it in localIds } }
+
+private fun Exception.isHistoryUnsupported(): Boolean =
+    this is HermesHistoryUnsupported || this is HermesRpcRejected && code == -32601
+
+private fun Exception.historyError(fallback: String): String =
+    if (this is HermesAuthenticationException) "The API token was rejected. Update it in Settings." else fallback
 
 private class ChatSaveException : Exception()
 

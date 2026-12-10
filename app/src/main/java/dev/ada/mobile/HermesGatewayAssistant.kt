@@ -15,7 +15,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class HermesRpcRejected : IOException("Hermes rejected the request")
+internal class HermesRpcRejected(val code: Int?) : IOException("Hermes rejected the request")
 
 internal class HermesTurnException(message: String, val gatewayResponded: Boolean = true) : IOException(message)
 
@@ -113,13 +113,34 @@ internal class HermesGatewayAssistant(
     suspend fun updateGoals(params: JSONObject): String =
         notificationRpc("goals", params).getString("status")
 
-    private suspend fun notificationRpc(method: String, params: JSONObject): JSONObject {
+    private suspend fun notificationRpc(method: String, params: JSONObject): JSONObject =
+        withTimeoutOrNull(coldRpcTimeout) {
+            withControl { rpc("plugin.ada-notifications.$method", params, timeout = coldRpcTimeout) }
+        } ?: throw IOException("Hermes notification request timed out")
+
+    suspend fun listStoredChats(cursor: String?): HermesHistoryPage = withControl {
+        if (cursor == null) {
+            val capabilities = rpc("runtime.describe", timeout = coldRpcTimeout).optJSONArray("capabilities")
+            if (capabilities == null || (0 until capabilities.length()).none {
+                    capabilities.optString(it) == "session-list-cursor-v1"
+                }) throw HermesHistoryUnsupported()
+        }
+        val params = JSONObject().put("scope", "stored").put("picker", true).put("limit", CHAT_SESSION_PAGE_SIZE)
+        if (cursor != null) params.put("cursor", cursor)
+        parseHermesHistoryPage(rpc("session.list", params, timeout = coldRpcTimeout))
+    }
+
+    suspend fun readStoredTranscript(id: String, cursor: String?): HermesTranscriptPage = withControl {
+        val params = JSONObject().put("session_id", id).put("order", "latest").put("limit", 50)
+        if (cursor != null) params.put("cursor", cursor)
+        parseHermesTranscriptPage(rpc("session.transcript", params, timeout = coldRpcTimeout))
+    }
+
+    private suspend fun <T> withControl(block: suspend Connection.() -> T): T {
         val control = Connection()
         try {
-            return withTimeoutOrNull(20_000) {
-                control.awaitOpen()
-                control.rpc("plugin.ada-notifications.$method", params, timeout = 20_000)
-            } ?: throw IOException("Hermes notification request timed out")
+            control.awaitOpen()
+            return control.block()
         } finally {
             control.close()
         }
@@ -327,7 +348,9 @@ internal class HermesGatewayAssistant(
 
         private fun result(frame: JSONObject): JSONObject {
             hasRpcResponse = true
-            if (frame.has("error")) throw HermesRpcRejected()
+            if (frame.has("error")) throw HermesRpcRejected(
+                (frame.optJSONObject("error")?.opt("code") as? Number)?.toInt(),
+            )
             return frame.getJSONObject("result")
         }
 
@@ -350,5 +373,5 @@ internal class HermesGatewayAssistant(
     }
 }
 
-private fun JSONObject.nonEmptyString(key: String): String? =
+internal fun JSONObject.nonEmptyString(key: String): String? =
     (opt(key) as? String)?.takeIf { it.isNotBlank() }

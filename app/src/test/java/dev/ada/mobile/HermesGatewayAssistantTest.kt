@@ -27,9 +27,12 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -451,6 +454,248 @@ class HermesGatewayAssistantTest {
         }
     }
 
+    @Test
+    fun profileHistoryLoadsLazilyPagesAllResultsAndDedupesAcrossAllLocalChats() {
+        val methods = mutableListOf<String>()
+        withGatewayClient(upgrades = 2, gateway = { sessions ->
+            TestGateway(
+                billingError = false,
+                nextSession = sessions,
+                onMethod = methods::add,
+                capabilities = listOf("session-list-cursor-v1"),
+                onSessionList = { socket, id, params ->
+                    assertEquals("stored", params.getString("scope"))
+                    val cursor = params.opt("cursor") as? String
+                    val rows = JSONArray()
+                    if (cursor == null) {
+                        rows.put(
+                            JSONObject()
+                                .put("id", "ada-root-0")
+                                .put("session_id", "ada-tip-0")
+                                .put("resolved_id", "ada-tip-0")
+                                .put("lineage_root_id", "local-oldest-gateway")
+                                .put("title", "Old local Ada chat")
+                                .put("source", "ada"),
+                        )
+                        rows.put(
+                            JSONObject()
+                                .put("id", "cli-1")
+                                .put("session_id", "cli-1")
+                                .put("title", "Terminal task")
+                                .put("source", "cli"),
+                        )
+                        rows.put(
+                            JSONObject()
+                                .put("id", "other-scope-1")
+                                .put("session_id", "other-scope-1")
+                                .put("title", "Other token chat")
+                                .put("source", "telegram"),
+                        )
+                    } else {
+                        assertEquals("page-2", cursor)
+                        rows.put(
+                            JSONObject()
+                                .put("id", "mystery-2")
+                                .put("session_id", "mystery-2")
+                                .put("title", "Unknown client")
+                                .put("source", JSONObject.NULL),
+                        )
+                    }
+                    val result = JSONObject()
+                        .put("scope", "stored")
+                        .put("sessions", rows)
+                        .put("next_cursor", if (cursor == null) "page-2" else JSONObject.NULL)
+                    socket.send(JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result).toString())
+                },
+            )
+        }) { client, server ->
+            val sessions = ChatViewModelTest.MemorySessions()
+            val primaryScope = HermesCredentials(server.url("/").toString(), "test-token").chatScope()
+            val otherScope = HermesCredentials(server.url("/").toString(), "other-token").chatScope()
+            sessions.save(
+                primaryScope,
+                ChatSession(ChatSessionSummary("local-0", "Oldest local"), gatewayId = "local-oldest-gateway"),
+            )
+            for (index in 1..24) {
+                sessions.save(primaryScope, ChatSession(ChatSessionSummary("local-$index", "Local $index")))
+            }
+            sessions.save(
+                otherScope,
+                ChatSession(ChatSessionSummary("foreign-0", "Other scope local"), gatewayId = "other-scope-1"),
+            )
+
+            withChatModel(client, server, sessions) { chat ->
+                assertEquals(0, server.requestCount)
+                assertFalse(chat.state.value.profileHistory.loaded)
+
+                chat.openProfileHistory()
+                val page1 = chat.state.first { it.profileHistory.loaded }
+                assertEquals(listOf("cli-1", "other-scope-1"), page1.profileHistory.chats.map { it.id })
+                assertEquals(listOf("CLI", "Telegram"), page1.profileHistory.chats.map { it.source })
+                assertEquals("page-2", page1.profileHistory.nextCursor)
+
+                chat.loadProfileHistory()
+                val page2 = chat.state.first { it.profileHistory.nextCursor == null }
+                assertEquals(listOf("cli-1", "other-scope-1", "mystery-2"), page2.profileHistory.chats.map { it.id })
+                assertEquals(listOf("CLI", "Telegram", "Unknown source"), page2.profileHistory.chats.map { it.source })
+                assertEquals(listOf("runtime.describe", "session.list", "session.list"), methods)
+
+                // Remote history is never persisted to local disk storage.
+                assertNull(sessions.load(primaryScope, "cli-1"))
+                assertNull(sessions.load(primaryScope, "mystery-2"))
+
+                assertNull(chat.connectHermes(server.url("/").toString(), "other-token"))
+                assertFalse(chat.state.value.profileHistory.loaded)
+                assertTrue(chat.state.value.profileHistory.chats.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun slowHistoryControlSocketDoesNotBlockSendingChats() {
+        val historyStarted = CompletableDeferred<Pair<WebSocket, Int>>()
+        withGatewayClient(upgrades = 2, gateway = { sessions ->
+            TestGateway(
+                billingError = false,
+                nextSession = sessions,
+                capabilities = listOf("session-list-cursor-v1"),
+                onSessionList = { socket, id, _ ->
+                    historyStarted.complete(socket to id)
+                },
+            )
+        }) { client, server ->
+            withChatModel(client, server) { chat ->
+                chat.openProfileHistory()
+                val (historySocket, historyRpcId) = historyStarted.await()
+                assertTrue(chat.state.value.profileHistory.loading)
+
+                chat.editDraft("Send while history is slow")
+                chat.send { error("Unexpected local call") }
+                val afterSend = chat.state.first { !it.sending && it.messages.size == 2 }
+                assertTrue(afterSend.messages.last().text.startsWith("Reply to Send while history is slow"))
+                assertTrue(afterSend.profileHistory.loading)
+
+                val result = JSONObject()
+                    .put("scope", "stored")
+                    .put("next_cursor", JSONObject.NULL)
+                    .put("sessions", JSONArray().put(
+                        JSONObject().put("id", "tg-1").put("session_id", "tg-1").put("title", "Telegram").put("source", "telegram"),
+                    ))
+                assertTrue(historySocket.send(
+                    JSONObject().put("jsonrpc", "2.0").put("id", historyRpcId).put("result", result).toString(),
+                ))
+                val finished = chat.state.first { it.profileHistory.loaded && !it.profileHistory.loading }
+                assertEquals(listOf("tg-1"), finished.profileHistory.chats.map { it.id })
+                assertEquals(2, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun opensExternalTranscriptReadOnlyAndPagesOlderMessagesSafely() {
+        withGatewayClient(upgrades = 3, gateway = { sessions ->
+            TestGateway(
+                billingError = false,
+                nextSession = sessions,
+                capabilities = listOf("session-list-cursor-v1"),
+                onSessionList = { socket, id, _ ->
+                    val result = JSONObject()
+                        .put("scope", "stored")
+                        .put("next_cursor", JSONObject.NULL)
+                        .put("sessions", JSONArray().put(
+                            JSONObject().put("id", "tg-1").put("session_id", "tg-1").put("title", "Telegram trip").put("source", "telegram"),
+                        ))
+                    socket.send(JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result).toString())
+                },
+                onSessionTranscript = { socket, id, params ->
+                    assertEquals("tg-1", params.getString("session_id"))
+                    assertEquals("latest", params.getString("order"))
+                    val cursor = params.opt("cursor") as? String
+                    val rows = JSONArray()
+                    if (cursor == null) {
+                        rows.put(JSONObject().put("row_kind", "compaction").put("role", "system").put("text", "Compacted"))
+                        rows.put(JSONObject().put("row_kind", "message").put("role", "tool").put("text", "Tool result"))
+                        rows.put(JSONObject().put("row_kind", "message").put("role", "user").put("text", "Latest question"))
+                        rows.put(JSONObject().put("row_kind", "message").put("role", "assistant").put("text", "Latest answer"))
+                    } else {
+                        assertEquals("older-1", cursor)
+                        rows.put(JSONObject().put("row_kind", "message").put("role", "user").put("text", "Earlier question"))
+                        rows.put(JSONObject().put("row_kind", "message").put("role", "assistant").put("text", "Earlier answer"))
+                    }
+                    val result = JSONObject()
+                        .put("rows", rows)
+                        .put("next_cursor", if (cursor == null) "older-1" else JSONObject.NULL)
+                        .put("reset", false)
+                    socket.send(JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result).toString())
+                },
+            )
+        }) { client, server ->
+            val sessions = ChatViewModelTest.MemorySessions()
+            val scope = HermesCredentials(server.url("/").toString(), "test-token").chatScope()
+            sessions.save(scope, ChatSession(ChatSessionSummary("ada-1", "Ada chat"), listOf(Message(Role.USER, "Local"))))
+
+            withChatModel(client, server, sessions) { chat ->
+                chat.openProfileHistory()
+                chat.state.first { it.profileHistory.loaded }
+
+                assertTrue(chat.openProfileTranscript("tg-1"))
+                val opened = chat.state.first { it.profileTranscript?.loaded == true }
+                assertEquals(
+                    listOf(
+                        Message(Role.USER, "Latest question"),
+                        Message(Role.ASSISTANT, "Latest answer"),
+                    ),
+                    opened.profileTranscript?.messages,
+                )
+                assertEquals("older-1", opened.profileTranscript?.nextCursor)
+
+                chat.loadProfileTranscript()
+                val paged = chat.state.first { it.profileTranscript?.nextCursor == null && !it.profileTranscript!!.loading }
+                assertEquals(
+                    listOf(
+                        Message(Role.USER, "Earlier question"),
+                        Message(Role.ASSISTANT, "Earlier answer"),
+                        Message(Role.USER, "Latest question"),
+                        Message(Role.ASSISTANT, "Latest answer"),
+                    ),
+                    paged.profileTranscript?.messages,
+                )
+
+                // Read-only view cannot send or mutate the active local chat.
+                chat.editDraft("Should not send")
+                chat.send { error("Unexpected call") }
+                assertFalse(chat.state.value.sending)
+                assertNotEquals(null, chat.state.value.profileTranscript)
+
+                // Selecting the active local Ada chat closes the read-only transcript cleanly.
+                assertTrue(chat.selectChat("ada-1"))
+                assertNull(chat.state.value.profileTranscript)
+                assertNull(sessions.load(scope, "tg-1"))
+            }
+        }
+    }
+
+    @Test
+    fun handlesOlderGatewayWithoutHistoryCapabilityTruthfully() {
+        val methods = mutableListOf<String>()
+        withGatewayClient(upgrades = 2, gateway = { sessions ->
+            TestGateway(
+                billingError = false,
+                nextSession = sessions,
+                onMethod = methods::add,
+                capabilities = emptyList(),
+            )
+        }) { client, server ->
+            withChatModel(client, server) { chat ->
+                chat.openProfileHistory()
+                val state = chat.state.first { it.profileHistory.unsupported }
+                assertEquals("This Hermes gateway doesn’t support profile history.", state.profileHistory.unsupportedReason)
+                assertNull(state.profileHistory.error)
+                assertEquals(listOf("runtime.describe"), methods)
+            }
+        }
+    }
+
     private fun withGateway(
         billingError: Boolean,
         onNotificationRequest: (String) -> Unit = {},
@@ -503,7 +748,12 @@ class HermesGatewayAssistantTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun withChatModel(client: OkHttpClient, server: MockWebServer, test: suspend (ChatViewModel) -> Unit) {
+    private fun withChatModel(
+        client: OkHttpClient,
+        server: MockWebServer,
+        sessions: ChatSessionStore = ChatViewModelTest.MemorySessions(),
+        test: suspend (ChatViewModel) -> Unit,
+    ) {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
@@ -512,7 +762,7 @@ class HermesGatewayAssistantTest {
                         val store = ChatViewModelTest.MemoryStore()
                         store.save(HermesCredentials(server.url("/").toString(), "test-token"))
                         val models = ViewModelStore()
-                        val chat = ChatViewModel(store, ChatViewModelTest.MemorySessions(), client)
+                        val chat = ChatViewModel(store, sessions, client)
                         models.put("fixture-chat", chat)
                         try {
                             withTimeout(3_000) { test(chat) }
@@ -537,6 +787,9 @@ class HermesGatewayAssistantTest {
         private val onServerResponse: () -> Unit = {},
         private val beforeCompletion: (WebSocket, String) -> Boolean = { _, _ -> false },
         private val omitLiveIdOnCreate: Int? = null,
+        private val capabilities: List<String> = emptyList(),
+        private val onSessionList: ((WebSocket, Int, JSONObject) -> Unit)? = null,
+        private val onSessionTranscript: ((WebSocket, Int, JSONObject) -> Unit)? = null,
     ) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) = onUpgrade()
 
@@ -551,7 +804,17 @@ class HermesGatewayAssistantTest {
             val method = request.getString("method")
             onMethod(method)
             when (method) {
-                "runtime.describe" -> onDescribe(webSocket, response(id, JSONObject()))
+                "runtime.describe" -> {
+                    val result = JSONObject()
+                    if (capabilities.isNotEmpty()) result.put("capabilities", JSONArray(capabilities))
+                    onDescribe(webSocket, response(id, result))
+                }
+                "session.list" -> onSessionList?.invoke(webSocket, id, request.optJSONObject("params") ?: JSONObject())
+                    ?: webSocket.send(JSONObject().put("jsonrpc", "2.0").put("id", id)
+                        .put("error", JSONObject().put("code", -32601)).toString())
+                "session.transcript" -> onSessionTranscript?.invoke(webSocket, id, request.optJSONObject("params") ?: JSONObject())
+                    ?: webSocket.send(JSONObject().put("jsonrpc", "2.0").put("id", id)
+                        .put("error", JSONObject().put("code", -32601)).toString())
                 "session.create" -> {
                     val session = nextSession.incrementAndGet()
                     val result = JSONObject().put("stored_session_id", "stored-$session")

@@ -18,6 +18,7 @@ internal data class ChatSession(
 
 internal interface ChatSessionStore {
     fun list(scope: String, query: String, offset: Int, limit: Int): List<ChatSessionSummary>
+    fun gatewayIds(scope: String): Set<String>
     fun activeId(scope: String): String?
     fun select(scope: String, id: String?)
     fun load(scope: String, id: String): ChatSession?
@@ -79,6 +80,13 @@ internal class AndroidChatSessionStore(context: Context) : SQLiteOpenHelper(cont
                 }
             }
         }
+
+    override fun gatewayIds(scope: String): Set<String> = readableDatabase.query(
+        true, "chats", arrayOf("gateway_id"), "scope = ? AND gateway_id IS NOT NULL",
+        arrayOf(scope), null, null, null, null,
+    ).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
 
     override fun activeId(scope: String): String? = readableDatabase.query(
         "active_chats", arrayOf("chat_id"), "scope = ?", arrayOf(scope), null, null, null,

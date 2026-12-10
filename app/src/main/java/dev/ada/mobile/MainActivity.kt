@@ -167,8 +167,12 @@ private fun AdaScreen(
     LaunchedEffect(goalOpenRequest) {
         if (goalOpenRequest > 0) navigate(AdaDestination.GOALS)
     }
-    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT) {
-        if (drawer.isOpen) navigate(destination) else navigate(AdaDestination.CHAT)
+    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT || state.profileTranscript != null) {
+        when {
+            drawer.isOpen -> navigate(destination)
+            destination == AdaDestination.CHAT && state.profileTranscript != null -> chat.closeProfileTranscript()
+            else -> navigate(AdaDestination.CHAT)
+        }
     }
 
     ModalNavigationDrawer(
@@ -190,6 +194,10 @@ private fun AdaScreen(
                     onLoadMore = chat::loadMoreChats,
                     onRename = chat::renameChat,
                     onDelete = chat::deleteChat,
+                    onOpenProfileHistory = chat::openProfileHistory,
+                    onRefreshProfileHistory = { chat.loadProfileHistory(refresh = true) },
+                    onLoadMoreProfileHistory = { chat.loadProfileHistory() },
+                    onOpenProfileChat = { id -> chat.openProfileTranscript(id).also { if (it) navigate(AdaDestination.CHAT) } },
                 )
             }
         },
@@ -199,7 +207,7 @@ private fun AdaScreen(
             topBar = {
                 AdaHeader(
                     title = when (destination) {
-                        AdaDestination.CHAT -> state.selectedSession?.title ?: "Ada"
+                        AdaDestination.CHAT -> state.profileTranscript?.chat?.title ?: state.selectedSession?.title ?: "Ada"
                         AdaDestination.GOALS -> "Goals"
                         AdaDestination.SETTINGS -> "Settings"
                     },
@@ -309,6 +317,16 @@ private fun ChatScreen(
     chat: ChatViewModel, state: ChatState, modifier: Modifier,
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
 ) {
+    val profileTranscript = state.profileTranscript
+    if (profileTranscript != null) {
+        ProfileTranscriptScreen(
+            transcript = profileTranscript,
+            modifier = modifier,
+            onLoadMore = chat::loadProfileTranscript,
+            onClose = chat::closeProfileTranscript,
+        )
+        return
+    }
     Column(modifier) {
         if (state.messages.isEmpty()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -402,6 +420,122 @@ private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: 
         items(count = itemCount, key = { itemCount - 1 - it }) { position ->
             val index = itemCount - 1 - position
             if (index == messages.size) TypingIndicator() else MessageBubble(messages[index])
+        }
+    }
+}
+
+@Composable
+private fun ProfileTranscriptScreen(
+    transcript: ProfileTranscript,
+    modifier: Modifier,
+    onLoadMore: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(modifier) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "${transcript.chat.source} · Read-only",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Back to Ada")
+                }
+            }
+        }
+        val listState = rememberLazyListState()
+        val messages = transcript.messages
+        val hasFooter = transcript.loading || transcript.unsupported || transcript.error != null ||
+            transcript.nextCursor != null
+        if (messages.isEmpty() && !hasFooter && transcript.loaded) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    "No user or assistant messages in this chat.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            key(transcript.chat.id) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    reverseLayout = true,
+                    contentPadding = PaddingValues(vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
+                ) {
+                    items(count = messages.size, key = { position -> "msg:$position" }) { position ->
+                        val index = messages.size - 1 - position
+                        MessageBubble(messages[index])
+                    }
+                    if (hasFooter) {
+                        item(key = "older") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                when {
+                                    transcript.loading -> Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            "Loading transcript…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    transcript.unsupported -> Text(
+                                        "This Hermes gateway doesn’t support reading stored transcripts.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    transcript.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            transcript.error,
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                        )
+                                        TextButton(onClick = onLoadMore) { Text("Try again") }
+                                    }
+                                    transcript.nextCursor != null -> OutlinedButton(onClick = onLoadMore) {
+                                        Text("Load older messages")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Text(
+                "Read-only ${transcript.chat.source} transcript. Return to Ada to continue chatting.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
