@@ -19,7 +19,7 @@ android {
         applicationId = "dev.ada.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = providers.gradleProperty("adaVersionCode").orElse("2").get().toInt()
         versionName = "0.2.0"
     }
 
