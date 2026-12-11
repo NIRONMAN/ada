@@ -41,7 +41,8 @@ Use the workshop flow for checkpoints: **Explain → Diagram → Test → Fix �
 
 ## Evidence and model discipline
 
-- Use only OpenAI GPT models for project work, including implementation, review, and delegated work. Record the actual model and reasoning effort for each significant session.
+- Use only Codex and OpenAI GPT models for project work, including research, implementation, review, and delegated work. Check the executing provider and model before starting or resuming a thread. If usage is exhausted, preserve the work and wait for an approved model.
+- Verify the origin of incoming patches before integration. A change authored by an unapproved model needs replacement from the requirements or restoration from a verified Codex checkpoint. Retain the actual model trail in evidence. Git author names alone do not establish model provenance.
 - Maintain an evidence trail in the repository (recommended location: `docs/evidence/`) with dated notes for meaningful work: problem and plan, implementation summary, checks, review findings, and release status.
 - Record the Codex capability used where relevant (for example, code navigation, editing, terminal, or review), the model, and reasoning effort for significant sessions. Record only what is known; never invent tool/model usage after the fact.
 - Use the least costly model and reasoning effort that can do the task well. Increase effort for ambiguous architecture, security/privacy boundaries, difficult debugging, or consequential decisions; use simpler settings for routine edits. Note why a more capable setting was needed when it materially affects the work.

@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -189,7 +191,10 @@ private fun AdaScreen(
         modifier = Modifier.imePadding(),
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(Modifier.widthIn(max = 340.dp)) {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 340.dp),
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+            ) {
                 ChatDrawer(
                     state = state,
                     destination = destination,
@@ -342,16 +347,33 @@ private fun ChatScreen(
     chat: ChatViewModel, state: ChatState, modifier: Modifier,
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
 ) {
+    var welcomeReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { welcomeReady = true }
+    val welcomeProgress by animateFloatAsState(
+        targetValue = if (welcomeReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 240),
+        label = "Welcome",
+    )
     Column(modifier) {
         if (state.messages.isEmpty()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .heightIn(min = maxHeight).padding(vertical = 24.dp),
+                        .heightIn(min = maxHeight)
+                        .padding(horizontal = 8.dp, vertical = 24.dp)
+                        .graphicsLayer {
+                            alpha = welcomeProgress
+                            translationY = 10.dp.toPx() * (1f - welcomeProgress)
+                        },
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    AdaMark(88.dp)
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Box(Modifier.padding(12.dp)) { AdaMark(70.dp) }
+                    }
                     Spacer(Modifier.height(20.dp))
                     Text(
                         if (state.endpoint == null) "Hi, I’m Ada." else "How can I help?",
@@ -362,7 +384,7 @@ private fun ChatScreen(
                     if (state.endpoint == null) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Connect an assistant to start a conversation.",
+                            "Connect Hermes to start chatting. You can also try an incoming call on this phone.",
                             modifier = Modifier.widthIn(max = 300.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -370,7 +392,7 @@ private fun ChatScreen(
                         )
                         Spacer(Modifier.height(20.dp))
                         Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Connect an assistant")
+                            Text("Connect Hermes")
                         }
                     }
                 }
@@ -480,8 +502,12 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(25.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(
+            1.dp,
+            if (state.draft.isBlank()) MaterialTheme.colorScheme.outlineVariant
+            else MaterialTheme.colorScheme.outline,
+        ),
     ) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
             ActionSuggestions(
@@ -558,17 +584,21 @@ private fun MessageBubble(message: Message) {
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
                 title,
                 modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
             )
             content()
         }

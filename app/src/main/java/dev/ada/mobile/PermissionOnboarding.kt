@@ -196,17 +196,22 @@ internal fun PermissionOnboarding(
 
 @Composable
 private fun PermissionCard(title: String, description: String, allowed: Boolean, actions: @Composable () -> Unit) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            Text(description)
+    SettingsCard(title) {
+        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = if (allowed) MaterialTheme.colorScheme.tertiaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (allowed) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
             Text(
                 if (allowed) "Allowed" else "Required",
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.labelMedium,
             )
-            actions()
         }
+        actions()
     }
 }

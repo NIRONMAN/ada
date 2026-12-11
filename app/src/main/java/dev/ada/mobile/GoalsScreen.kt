@@ -104,59 +104,62 @@ internal fun GoalsScreen(modifier: Modifier) {
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Screen time", style = MaterialTheme.typography.titleLarge)
-        Text("Set a daily limit for the apps you choose. Ada reads their foreground time through Android Usage Access.")
-        Text(if (today?.usageMinutes == null) "Selected-app time unavailable today."
-            else "${today.usageMinutes} min today · ${store.limit} min limit")
-        if ((today?.usageMinutes ?: 0) >= store.limit) {
-            Text("Daily screen-time limit reached.")
+        SettingsCard("Screen time") {
+            Text("Set a daily limit for the apps you choose. Ada reads their foreground time through Android Usage Access.")
+            Text(if (today?.usageMinutes == null) "Selected-app time unavailable today."
+                else "${today.usageMinutes} min today · ${store.limit} min limit")
+            if ((today?.usageMinutes ?: 0) >= store.limit) {
+                Text("Daily screen-time limit reached.")
+            }
+            if (!usageAllowed) {
+                Text("Usage Access is off. You can restore it in Android Settings.")
+            }
+            OutlinedTextField(limit, { limit = it.take(3) }, label = { Text("Daily limit in minutes") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            TextButton(onClick = { confirm = "apps" }) { Text("Choose apps (${selected.size})") }
         }
-        if (!usageAllowed) {
-            Text("Usage Access is off. You can restore it in Android Settings.")
-        }
-        OutlinedTextField(limit, { limit = it.take(3) }, label = { Text("Daily limit in minutes") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        TextButton(onClick = { confirm = "apps" }) { Text("Choose apps (${selected.size})") }
 
-        Text("Job applications", style = MaterialTheme.typography.titleLarge)
-        Text("Record each application you submit. App usage is measured separately.")
-        OutlinedTextField(target, { target = it.take(2) }, label = { Text("Daily application target") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        Button(enabled = hasChanges && minutes in 1..720 && applications in 1..20, onClick = {
-            store.saveSettings(selected, checkNotNull(minutes), checkNotNull(applications))
-            configured = true
-            sharing.enqueue()
-            refresh++
-            feedback = "Goals saved."
-        }) { Text("Save goals") }
-        if (configured) {
-            Text("${today?.applications ?: 0} of ${store.target} applications logged today")
-            Row {
-                Button(onClick = {
-                    store.logApplication()
-                    sharing.enqueue()
-                    refresh++
-                }) { Text("Log application") }
-                TextButton(enabled = (today?.applications ?: 0) > 0, onClick = {
-                    store.undoApplication()
-                    sharing.enqueue()
-                    refresh++
-                }) { Text("Undo check-in") }
+        SettingsCard("Job applications") {
+            Text("Record each application you submit. App usage is measured separately.")
+            OutlinedTextField(target, { target = it.take(2) }, label = { Text("Daily application target") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Button(enabled = hasChanges && minutes in 1..720 && applications in 1..20, onClick = {
+                store.saveSettings(selected, checkNotNull(minutes), checkNotNull(applications))
+                configured = true
+                sharing.enqueue()
+                refresh++
+                feedback = "Goals saved."
+            }) { Text("Save goals") }
+            if (configured) {
+                Text("${today?.applications ?: 0} of ${store.target} applications logged today")
+                Row {
+                    Button(onClick = {
+                        store.logApplication()
+                        sharing.enqueue()
+                        refresh++
+                    }) { Text("Log application") }
+                    TextButton(enabled = (today?.applications ?: 0) > 0, onClick = {
+                        store.undoApplication()
+                        sharing.enqueue()
+                        refresh++
+                    }) { Text("Undo check-in") }
+                }
             }
         }
 
-        Text("Recap", style = MaterialTheme.typography.titleLarge)
-        TextButton(onClick = { recap = !recap; refresh++ }) {
-            Text(if (recap) "Hide last 7 days" else "Show last 7 days")
-        }
-        if (recap && days.isNotEmpty()) {
-            val measuredDays = days.mapNotNull { it.usageMinutes }
-            Text("${days.sumOf { it.applications }} applications logged in the last 7 days")
-            if (measuredDays.isNotEmpty()) {
-                Text("${measuredDays.sum()} min across ${measuredDays.size} measured days")
+        SettingsCard("Recap") {
+            TextButton(onClick = { recap = !recap; refresh++ }) {
+                Text(if (recap) "Hide last 7 days" else "Show last 7 days")
             }
-            days.asReversed().forEach { day ->
-                Text("${day.date} · ${day.usageMinutes?.let { "$it min" } ?: "usage unavailable"} · ${day.applications} logged")
+            if (recap && days.isNotEmpty()) {
+                val measuredDays = days.mapNotNull { it.usageMinutes }
+                Text("${days.sumOf { it.applications }} applications logged in the last 7 days")
+                if (measuredDays.isNotEmpty()) {
+                    Text("${measuredDays.sum()} min across ${measuredDays.size} measured days")
+                }
+                days.asReversed().forEach { day ->
+                    Text("${day.date} · ${day.usageMinutes?.let { "$it min" } ?: "usage unavailable"} · ${day.applications} logged")
+                }
             }
         }
 

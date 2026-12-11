@@ -4,11 +4,14 @@ import android.graphics.Color.TRANSPARENT
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 internal enum class AdaAppearance(val label: String) {
     SYSTEM("System"),
@@ -17,58 +20,63 @@ internal enum class AdaAppearance(val label: String) {
 }
 
 private val AdaLightColors = lightColorScheme(
-    primary = Color(0xFF60266E),
+    primary = Color(0xFF493B76),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFEEDAF2),
-    onPrimaryContainer = Color(0xFF32133B),
-    secondary = Color(0xFF844A27),
+    primaryContainer = Color(0xFFE8E0FC),
+    onPrimaryContainer = Color(0xFF251B48),
+    secondary = Color(0xFF5E586C),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFDFCB),
-    onSecondaryContainer = Color(0xFF391A07),
+    secondaryContainer = Color(0xFFEDE5F2),
+    onSecondaryContainer = Color(0xFF312C3B),
     tertiary = Color(0xFF175B38),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFDEF3E6),
     onTertiaryContainer = Color(0xFF175B38),
-    background = Color(0xFFFFFAF7),
-    onBackground = Color(0xFF2A1928),
+    background = Color(0xFFF8F6FB),
+    onBackground = Color(0xFF231F2C),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF2A1928),
-    surfaceVariant = Color(0xFFF5EDF3),
-    onSurfaceVariant = Color(0xFF594651),
-    surfaceTint = Color(0xFF60266E),
-    outline = Color(0xFF86717E),
-    outlineVariant = Color(0xFFD9C5D1),
+    onSurface = Color(0xFF231F2C),
+    surfaceVariant = Color(0xFFF0EBF4),
+    onSurfaceVariant = Color(0xFF514A5E),
+    surfaceTint = Color(0xFF493B76),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF4F0F8),
+    surfaceContainer = Color(0xFFEFE9F4),
+    surfaceContainerHigh = Color(0xFFE9E2F0),
+    surfaceContainerHighest = Color(0xFFE3DAEA),
+    outline = Color(0xFF776E83),
+    outlineVariant = Color(0xFFD9D1E1),
 )
 
 private val AdaDarkColors = darkColorScheme(
-    primary = Color(0xFFE3B8F0),
-    onPrimary = Color(0xFF3E114D),
-    primaryContainer = Color(0xFF502459),
-    onPrimaryContainer = Color(0xFFF4D9F9),
-    secondary = Color(0xFFF4B894),
-    onSecondary = Color(0xFF4D260E),
-    secondaryContainer = Color(0xFF65391F),
-    onSecondaryContainer = Color(0xFFFFDFCB),
+    primary = Color(0xFFCDBEFF),
+    onPrimary = Color(0xFF312556),
+    primaryContainer = Color(0xFF433564),
+    onPrimaryContainer = Color(0xFFEBE1FF),
+    secondary = Color(0xFFE1D4ED),
+    onSecondary = Color(0xFF3B3246),
+    secondaryContainer = Color(0xFF4D435D),
+    onSecondaryContainer = Color(0xFFEDE5F2),
     tertiary = Color(0xFFA7DABB),
     onTertiary = Color(0xFF103824),
     tertiaryContainer = Color(0xFF214D37),
     onTertiaryContainer = Color(0xFFBDECCF),
-    background = Color(0xFF1D1420),
-    onBackground = Color(0xFFF3E8EF),
-    surface = Color(0xFF281D2B),
-    onSurface = Color(0xFFF3E8EF),
-    surfaceVariant = Color(0xFF392C3B),
-    onSurfaceVariant = Color(0xFFDBC9D6),
-    surfaceTint = Color(0xFFE3B8F0),
-    surfaceBright = Color(0xFF423346),
-    surfaceDim = Color(0xFF211723),
-    surfaceContainerLowest = Color(0xFF160F18),
-    surfaceContainerLow = Color(0xFF241A27),
-    surfaceContainer = Color(0xFF2C202F),
-    surfaceContainerHigh = Color(0xFF352837),
-    surfaceContainerHighest = Color(0xFF3D3040),
-    outline = Color(0xFFA793A3),
-    outlineVariant = Color(0xFF615061),
+    background = Color(0xFF1A1720),
+    onBackground = Color(0xFFF1EAF6),
+    surface = Color(0xFF24202C),
+    onSurface = Color(0xFFF1EAF6),
+    surfaceVariant = Color(0xFF363040),
+    onSurfaceVariant = Color(0xFFCEC2D9),
+    surfaceTint = Color(0xFFCDBEFF),
+    surfaceBright = Color(0xFF40384A),
+    surfaceDim = Color(0xFF201A2A),
+    surfaceContainerLowest = Color(0xFF15111C),
+    surfaceContainerLow = Color(0xFF211B2A),
+    surfaceContainer = Color(0xFF2B2435),
+    surfaceContainerHigh = Color(0xFF342B40),
+    surfaceContainerHighest = Color(0xFF3D324B),
+    outline = Color(0xFFA59AB3),
+    outlineVariant = Color(0xFF5C526A),
 )
 
 @Composable
@@ -76,6 +84,11 @@ internal fun AdaTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (darkTheme) AdaDarkColors else AdaLightColors,
         typography = AdaTypography,
+        shapes = Shapes(
+            small = RoundedCornerShape(8.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(22.dp),
+        ),
         content = content,
     )
 }
