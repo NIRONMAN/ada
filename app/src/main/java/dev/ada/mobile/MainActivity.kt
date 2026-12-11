@@ -1,6 +1,5 @@
 package dev.ada.mobile
 
-import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
@@ -9,11 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -21,13 +16,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -41,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -185,22 +176,15 @@ private fun AdaScreen(
     LaunchedEffect(updateOpenRequest) {
         if (updateOpenRequest > 0) navigate(AdaDestination.SETTINGS)
     }
-    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT || state.profileTranscript != null) {
-        when {
-            drawer.isOpen -> navigate(destination)
-            destination == AdaDestination.CHAT && state.profileTranscript != null -> chat.closeProfileTranscript()
-            else -> navigate(AdaDestination.CHAT)
-        }
+    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT) {
+        if (drawer.isOpen) navigate(destination) else navigate(AdaDestination.CHAT)
     }
 
     ModalNavigationDrawer(
         modifier = Modifier.imePadding(),
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.widthIn(max = 340.dp),
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-            ) {
+            ModalDrawerSheet(Modifier.widthIn(max = 340.dp)) {
                 ChatDrawer(
                     state = state,
                     destination = destination,
@@ -215,10 +199,6 @@ private fun AdaScreen(
                     onLoadMore = chat::loadMoreChats,
                     onRename = chat::renameChat,
                     onDelete = chat::deleteChat,
-                    onOpenProfileHistory = chat::openProfileHistory,
-                    onRefreshProfileHistory = { chat.loadProfileHistory(refresh = true) },
-                    onLoadMoreProfileHistory = { chat.loadProfileHistory() },
-                    onOpenProfileChat = { id -> chat.openProfileTranscript(id).also { if (it) navigate(AdaDestination.CHAT) } },
                 )
             }
         },
@@ -228,7 +208,7 @@ private fun AdaScreen(
             topBar = {
                 AdaHeader(
                     title = when (destination) {
-                        AdaDestination.CHAT -> state.profileTranscript?.chat?.title ?: state.selectedSession?.title ?: "Ada"
+                        AdaDestination.CHAT -> state.selectedSession?.title ?: "Ada"
                         AdaDestination.GOALS -> "Goals"
                         AdaDestination.SETTINGS -> "Settings"
                     },
@@ -255,10 +235,6 @@ private fun AdaScreen(
                         appearance = appearance,
                         onAppearanceChange = onAppearanceChange,
                         sending = state.sending,
-                        modelManagement = if (chat.canManageModels()) {
-                            { HermesModelSettings(chat, state) }
-                        } else null,
-                        modelRequestBusy = state.modelSettings.busy,
                         savedEndpoint = state.endpoint,
                         connection = state.connection,
                         onCheck = { chat.checkHermes() },
@@ -295,7 +271,7 @@ private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu
                     IconButton(onClick = onMenu) {
                         Icon(painterResource(R.drawable.ic_menu), contentDescription = "Open menu")
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f)) {
                         Text(
                             title,
                             modifier = Modifier.semantics { heading() },
@@ -314,45 +290,20 @@ private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu
     }
 }
 
-private fun HermesConnectionStatus.labelText(): String = when (this) {
-    HermesConnectionStatus.NOT_CONFIGURED -> "Hermes not connected"
-    HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
-    HermesConnectionStatus.CHECKING -> "Connecting to Hermes…"
-    HermesConnectionStatus.CONNECTED -> "Connected to Hermes"
-    HermesConnectionStatus.TOKEN_REJECTED -> "Hermes token rejected"
-}
-
-private fun HermesConnectionStatus.statusTone(): AdaStatusTone = when (this) {
-    HermesConnectionStatus.NOT_CONFIGURED -> AdaStatusTone.NEUTRAL
-    HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED, HermesConnectionStatus.CHECKING -> AdaStatusTone.WARNING
-    HermesConnectionStatus.CONNECTED -> AdaStatusTone.POSITIVE
-    HermesConnectionStatus.TOKEN_REJECTED -> AdaStatusTone.ERROR
-}
-
 @Composable
 private fun HermesConnectionLabel(status: HermesConnectionStatus) {
-    val dotColor by animateColorAsState(
-        targetValue = when (status.statusTone()) {
-            AdaStatusTone.POSITIVE -> MaterialTheme.colorScheme.tertiary
-            AdaStatusTone.WARNING -> MaterialTheme.colorScheme.primary
-            AdaStatusTone.ERROR -> MaterialTheme.colorScheme.error
-            AdaStatusTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        when (status) {
+            HermesConnectionStatus.NOT_CONFIGURED -> "Connect an assistant"
+            HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
+            HermesConnectionStatus.CHECKING -> "Connecting to Hermes…"
+            HermesConnectionStatus.CONNECTED -> "Connected to Hermes"
+            HermesConnectionStatus.TOKEN_REJECTED -> "Hermes token rejected"
         },
-        animationSpec = tween(150, easing = AdaEaseOut),
-        label = "ConnectionDot",
-    )
-    Row(
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(7.dp).background(dotColor, CircleShape))
-        Text(
-            status.labelText(),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -367,66 +318,35 @@ private fun ChatScreen(
     chat: ChatViewModel, state: ChatState, modifier: Modifier,
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
 ) {
-    val profileTranscript = state.profileTranscript
-    if (profileTranscript != null) {
-        ProfileTranscriptScreen(
-            transcript = profileTranscript,
-            modifier = modifier,
-            onLoadMore = chat::loadProfileTranscript,
-            onClose = chat::closeProfileTranscript,
-        )
-        return
-    }
-    val suggestionsVisibility = remember { MutableTransitionState(false) }
     Column(modifier) {
         if (state.messages.isEmpty()) {
-            val welcomeOpacity by animateFloatAsState(
-                targetValue = if (suggestionsVisibility.targetState || suggestionsVisibility.currentState) 0.12f else 1f,
-                animationSpec = tween(150, easing = AdaEaseOut),
-                label = "Welcome behind suggestions",
-            )
-            val animatorsEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
-            val entrance = remember { Animatable(if (animatorsEnabled) 0f else 1f) }
-            LaunchedEffect(Unit) {
-                if (animatorsEnabled && entrance.value < 1f) {
-                    entrance.animateTo(1f, tween(520, easing = AdaEaseEnter))
-                }
-            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .heightIn(min = maxHeight).padding(vertical = 24.dp)
-                        .graphicsLayer {
-                            alpha = entrance.value * welcomeOpacity
-                            translationY = (1f - entrance.value) * 14.dp.toPx()
-                        },
+                        .heightIn(min = maxHeight).padding(vertical = 24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    AdaMark(84.dp)
-                    Spacer(Modifier.height(22.dp))
+                    AdaMark(88.dp)
+                    Spacer(Modifier.height(20.dp))
                     Text(
                         if (state.endpoint == null) "Hi, I’m Ada." else "How can I help?",
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.displaySmall,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        if (state.endpoint == null) {
-                            "Connect Hermes to start chatting."
-                        } else {
-                            "Send a message to Hermes or tap + for suggestions."
-                        },
-                        modifier = Modifier.widthIn(max = 320.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
                     if (state.endpoint == null) {
-                        Spacer(Modifier.height(22.dp))
-                        AdaPrimaryButton(onClick = onSettings) {
-                            Text("Set up Hermes")
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Connect an assistant to start a conversation.",
+                            modifier = Modifier.widthIn(max = 300.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Connect an assistant")
                         }
                     }
                 }
@@ -439,42 +359,30 @@ private fun ChatScreen(
 
         state.notificationRequest?.let { request ->
             key(request) {
-                AdaSectionCard("Notifications") {
+                SettingsCard("Notifications") {
                     NotificationEnrollmentControls(onRegistered = { chat.dismissNotificationRequest(request) })
-                    AdaSecondaryButton(
-                        onClick = { chat.dismissNotificationRequest(request) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Dismiss") }
+                    OutlinedButton(onClick = { chat.dismissNotificationRequest(request) }) { Text("Dismiss") }
                 }
                 Spacer(Modifier.height(8.dp))
             }
         }
 
-        state.chatModelNotice?.let { notice ->
-            Text(
-                notice,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
         state.error?.let { error ->
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
             ) {
                 Text(
                     error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
-        ChatComposer(state, suggestionsVisibility, chat::editDraft) { chat.send(onCallDemo) }
+        ChatComposer(state, chat::editDraft) { chat.send(onCallDemo) }
     }
 }
 
@@ -508,122 +416,6 @@ private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: 
 }
 
 @Composable
-private fun ProfileTranscriptScreen(
-    transcript: ProfileTranscript,
-    modifier: Modifier,
-    onLoadMore: () -> Unit,
-    onClose: () -> Unit,
-) {
-    Column(modifier) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "${transcript.chat.source} · Read-only",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Back to Ada")
-                }
-            }
-        }
-        val listState = rememberLazyListState()
-        val messages = transcript.messages
-        val hasFooter = transcript.loading || transcript.unsupported || transcript.error != null ||
-            transcript.nextCursor != null
-        if (messages.isEmpty() && !hasFooter && transcript.loaded) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    "No user or assistant messages in this chat.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        } else {
-            key(transcript.chat.id) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    reverseLayout = true,
-                    contentPadding = PaddingValues(vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
-                ) {
-                    items(count = messages.size, key = { position -> "msg:$position" }) { position ->
-                        val index = messages.size - 1 - position
-                        MessageBubble(messages[index])
-                    }
-                    if (hasFooter) {
-                        item(key = "older") {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                when {
-                                    transcript.loading -> Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        Text(
-                                            "Loading transcript…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    transcript.unsupported -> Text(
-                                        "This Hermes gateway doesn’t support reading stored transcripts.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    transcript.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            transcript.error,
-                                            color = MaterialTheme.colorScheme.error,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                        )
-                                        TextButton(onClick = onLoadMore) { Text("Try again") }
-                                    }
-                                    transcript.nextCursor != null -> OutlinedButton(onClick = onLoadMore) {
-                                        Text("Load older messages")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Text(
-                "Read-only ${transcript.chat.source} transcript. Return to Ada to continue chatting.",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
 private fun TypingIndicator() {
     val phase by rememberInfiniteTransition(label = "Typing").animateFloat(
         initialValue = 0f,
@@ -651,29 +443,17 @@ private fun TypingIndicator() {
 }
 
 @Composable
-private fun ChatComposer(
-    state: ChatState,
-    suggestionsVisibility: MutableTransitionState<Boolean>,
-    onEdit: (String) -> Unit,
-    onSend: () -> Unit,
-) {
-    val enabled = !state.sending && !state.modelSettings.busy
-    val borderColor by animateColorAsState(
-        targetValue = if (enabled && state.draft.isNotBlank()) MaterialTheme.colorScheme.outline
-        else MaterialTheme.colorScheme.outlineVariant,
-        animationSpec = tween(150, easing = AdaEaseOut),
-        label = "ComposerBorder",
-    )
+private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () -> Unit) {
+    val enabled = !state.sending
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(26.dp),
-        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(25.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
             ActionSuggestions(
-                enabled = enabled,
-                visibility = suggestionsVisibility,
+                enabled = !state.sending,
                 onSelect = { prompt ->
                     onEdit(if (state.draft.isBlank()) prompt else state.draft + "\n" + prompt)
                 },
@@ -728,21 +508,37 @@ private fun MessageBubble(message: Message) {
                 Surface(
                     modifier = Modifier.widthIn(max = minOf(500.dp, maxWidth * 0.84f)),
                     shape = RoundedCornerShape(
-                        topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp,
+                        topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp,
                     ),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Text(
                         message.text,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
             }
         } else {
             Text(message.text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                title,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            content()
         }
     }
 }
@@ -754,8 +550,6 @@ private fun AdaSettings(
     appearance: AdaAppearance,
     onAppearanceChange: (AdaAppearance) -> Unit,
     sending: Boolean,
-    modelManagement: (@Composable () -> Unit)?,
-    modelRequestBusy: Boolean,
     savedEndpoint: String?,
     connection: HermesConnectionStatus,
     onCheck: () -> Unit,
@@ -777,22 +571,30 @@ private fun AdaSettings(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        AdaSectionCard("App updates") { AdaUpdateControls() }
-        AdaSectionCard(
-            title = "Hermes connection",
-            badge = {
-                val badgeLabel = when (connection) {
-                    HermesConnectionStatus.NOT_CONFIGURED -> "Not set"
-                    HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Unconfirmed"
-                    HermesConnectionStatus.CHECKING -> "Checking"
-                    HermesConnectionStatus.CONNECTED -> "Connected"
-                    HermesConnectionStatus.TOKEN_REJECTED -> "Token error"
+        SettingsCard("App updates") { AdaUpdateControls() }
+        SettingsCard("Appearance") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                AdaAppearance.entries.forEachIndexed { index, choice ->
+                    SegmentedButton(
+                        selected = appearance == choice,
+                        onClick = { onAppearanceChange(choice) },
+                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primary,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                            activeBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        icon = {},
+                    ) {
+                        Text(choice.label)
+                    }
                 }
-                AdaStatusPill(badgeLabel, connection.statusTone())
-            },
-        ) {
+            }
+        }
+        SettingsCard("Hermes connection") {
+            HermesConnectionLabel(connection)
             Text(
-                "Ada encrypts your gateway URL and API token on this device.",
+                "Ada saves your connection securely on this device.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -807,19 +609,15 @@ private fun AdaSettings(
                 singleLine = true,
             )
             if (usesSavedEndpoint && !replacingToken) {
-                Text("API token saved on this device", style = MaterialTheme.typography.bodyMedium)
+                Text("API token saved", style = MaterialTheme.typography.bodyMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AdaSecondaryButton(onClick = { revealedToken = onRevealToken() }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { revealedToken = onRevealToken() }, modifier = Modifier.weight(1f)) {
                         Text("Show token")
                     }
-                    TextButton(
-                        onClick = { replacingToken = true },
-                        enabled = !sending,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) {
+                    TextButton(onClick = { replacingToken = true }, enabled = !sending, modifier = Modifier.weight(1f)) {
                         Text("Replace token")
                     }
                 }
@@ -835,10 +633,7 @@ private fun AdaSettings(
                     singleLine = true,
                 )
                 if (replacingToken && usesSavedEndpoint) {
-                    TextButton(
-                        onClick = { token = ""; replacingToken = false; error = null },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
+                    TextButton(onClick = { token = ""; replacingToken = false; error = null }) {
                         Text("Keep saved token")
                     }
                 }
@@ -847,146 +642,40 @@ private fun AdaSettings(
                 Text(
                     it,
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
-            if (sending) {
-                Text(
-                    "Wait for the current reply before changing the connection.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            AdaPrimaryButton(
+            if (sending) Text("Wait for the current reply before changing the connection.")
+            Button(
                 onClick = { error = onSave(endpoint, if (usesSavedEndpoint && !replacingToken) "" else token) },
-                enabled = !sending && !modelRequestBusy && (!replacingToken || token.isNotBlank()),
-                modifier = Modifier.fillMaxWidth(),
+                enabled = !sending && (!replacingToken || token.isNotBlank()),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text("Save connection")
             }
             if (savedEndpoint != null) {
                 if (usesSavedEndpoint && !replacingToken) {
-                    AdaSecondaryButton(
+                    OutlinedButton(
                         onClick = onCheck,
                         enabled = !sending && connection != HermesConnectionStatus.CHECKING,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text("Check connection")
                     }
                 }
-                TextButton(
+                OutlinedButton(
                     onClick = { error = onForget() },
-                    enabled = !sending && !modelRequestBusy,
+                    enabled = !sending,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
-                    Text("Forget connection", color = MaterialTheme.colorScheme.error)
+                    Text("Forget connection")
                 }
             }
         }
-        modelManagement?.invoke()
-        AdaSectionCard("Appearance") {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                AdaAppearance.entries.forEachIndexed { index, choice ->
-                    SegmentedButton(
-                        selected = appearance == choice,
-                        onClick = { onAppearanceChange(choice) },
-                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.primary,
-                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
-                            activeBorderColor = MaterialTheme.colorScheme.primary,
-                            inactiveContainerColor = MaterialTheme.colorScheme.surface,
-                            inactiveContentColor = MaterialTheme.colorScheme.onSurface,
-                            inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                        icon = {},
-                    ) {
-                        Text(choice.label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-        AdaSectionCard("Notifications") { NotificationEnrollmentControls() }
-        AdaSectionCard("Ada calls") {
+        SettingsCard("Notifications") { NotificationEnrollmentControls() }
+        SettingsCard("Ada calls") {
             CallSettings(onCallDemo)
         }
-    }
-}
-
-@Composable
-private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
-    val settings = state.modelSettings
-    val catalog = settings.catalog
-    val selected = catalog?.models?.firstOrNull { it.id == settings.selected }
-    val enabled = !state.sending && !settings.busy
-    var showModels by remember { mutableStateOf(false) }
-
-    LaunchedEffect(state.endpoint, state.sessionId, state.sending) {
-        if (!state.sending && settings.catalog == null && settings.status == null) chat.loadModels()
-    }
-
-    AdaSectionCard("Hermes models") {
-        catalog?.defaultModel?.let { Text("Default for new chats: ${it.display}") }
-        catalog?.currentModel?.let { Text("Current in this chat: ${it.display}") }
-        if (catalog?.models?.isNotEmpty() == true) {
-            AdaSecondaryButton(
-                onClick = { showModels = true },
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(selected?.id?.display ?: "Choose model") }
-        }
-        selected?.let { model ->
-            Text(model.availability.label, style = MaterialTheme.typography.bodyMedium)
-            AdaPrimaryButton(
-                onClick = chat::testSelectedModel,
-                enabled = enabled && model.selectable,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Test model") }
-            AdaSecondaryButton(
-                onClick = chat::setSelectedDefault,
-                enabled = enabled && model.selectable && catalog?.defaultModel != model.id,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (settings.confirmDefault) "Confirm default" else "Set as default") }
-            if (catalog?.currentModel != null) {
-                AdaSecondaryButton(
-                    onClick = chat::setSelectedChatModel,
-                    enabled = enabled && model.selectable && catalog.currentModel != model.id,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (settings.chatConfirmation != null) "Confirm chat model" else "Use in this chat") }
-            }
-        }
-        settings.status?.let {
-            Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
-        TextButton(onClick = { chat.loadModels(refresh = true) }, enabled = enabled) { Text("Refresh models") }
-    }
-    if (showModels && catalog != null) {
-        AlertDialog(
-            onDismissRequest = { showModels = false },
-            title = { Text("Choose a Hermes model") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                    items(catalog.models) { model ->
-                        TextButton(
-                            onClick = {
-                                chat.chooseModel(model.id)
-                                showModels = false
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Text(model.id.model)
-                                Text("${model.providerName} · ${model.availability.label}")
-                                if (model.id == catalog.defaultModel) Text("Default for new chats")
-                                if (model.id == catalog.currentModel) Text("Current in this chat")
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showModels = false }) { Text("Close") } },
-        )
     }
 }
 

@@ -1,36 +1,23 @@
 package dev.ada.mobile
 
 import java.io.IOException
-import java.util.UUID
 import java.util.concurrent.TimeUnit.SECONDS
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class HermesRpcRejected(val code: Int?) : IOException("Hermes rejected the request")
+internal class HermesRpcRejected : IOException("Hermes rejected the request")
 
-internal class HermesTurnException(
-    message: String,
-    val gatewayResponded: Boolean = true,
-    val modelFailure: HermesModelFailure? = null,
-    val model: HermesModelId? = null,
-) : IOException(message)
+internal class HermesTurnException(message: String, val gatewayResponded: Boolean = true) : IOException(message)
 
 private class HermesTransportException(message: String) : IOException(message)
 
@@ -64,39 +51,30 @@ internal class HermesGatewayAssistant(
     }
 
     override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String =
-        turn(history, { storedSessionId }, { storedSessionId = it }, onAccepted) {}
+        turn(history, { storedSessionId }, { storedSessionId = it }, onAccepted)
 
     suspend fun replyInSession(
         history: List<Message>,
         savedId: String?,
         onSession: (String) -> Unit,
-        onModelStatus: (String) -> Unit = {},
         onAccepted: () -> Unit,
-    ): String = turn(history, { savedId }, onSession, onAccepted, onModelStatus)
+    ): String = turn(history, { savedId }, onSession, onAccepted)
 
     private suspend fun turn(
         history: List<Message>,
         savedId: () -> String?,
         onSession: (String) -> Unit,
         onAccepted: () -> Unit,
-        onModelStatus: (String) -> Unit,
     ): String = conversation.withLock {
         var stored = savedId()
         try {
             withConnection { active, rpcTimeout ->
                 val id = active.sessionId?.takeIf { stored != null && active.storedId == stored }
-                    ?: attach(active, stored, maxOf(rpcTimeout, attachRpcTimeout)) {
+                    ?: attach(active, stored, rpcTimeout) {
                         onSession(it)
                         stored = it
                     }
-                try {
-                    active.prompt(id, "${history.last().text}\n\n$ADA_IDENTITY", onAccepted, onFallback = onModelStatus)
-                } catch (failure: HermesTurnException) {
-                    val reason = failure.modelFailure ?: throw failure
-                    val failed = failure.model ?: active.attachedModel ?: throw failure
-                    val saved = stored ?: throw failure
-                    recoverModel(saved, failed, reason, onModelStatus)
-                }
+                active.prompt(id, history.last().text, onAccepted)
             }
         } catch (_: HermesTransportException) {
             throw HermesTurnException("Ada couldn’t connect to Hermes. Your message wasn’t sent.", gatewayResponded = false)
@@ -109,7 +87,7 @@ internal class HermesGatewayAssistant(
         if (existing != null) {
             if (!existing.hasRpcResponse) return useConnection(existing, coldRpcTimeout, block)
             try {
-                return useConnection(existing, warmRpcTimeout, block)
+                return useConnection(existing, 8_000, block)
             } catch (_: HermesTransportException) {
                 // The previously usable socket may have died without a close frame.
             }
@@ -129,218 +107,19 @@ internal class HermesGatewayAssistant(
         }
     }
 
-    suspend fun listModels(session: String?, refresh: Boolean): HermesModels = withControl {
-        val catalog = modelOptions(refresh)
-        val current = session?.let {
-            try {
-                rpc("session.info", sessionParams(it), timeout = coldRpcTimeout).modelId()
-            } catch (_: HermesRpcRejected) {
-                null
-            }
-        }
-        val models = if (current != null && catalog.models.none { it.id == current }) {
-            catalog.models + HermesModel(current, current.provider, HermesModelAvailability.UNKNOWN)
-        } else catalog.models
-        catalog.copy(models = models, currentModel = current)
-    }
-
-    suspend fun testModel(model: HermesModelId): HermesModelTest = withControl { probe(model) }
-
-    suspend fun setDefaultModel(model: HermesModelId, confirmCost: Boolean): Boolean = withContext(Dispatchers.IO) {
-        val url = request.url.newBuilder().encodedPath("/api/model/set").build()
-        val body = model.toJson().put("scope", "main").put("confirm_expensive_model", confirmCost)
-        val update = request.newBuilder().url(url)
-            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        // The REST endpoint uses the same HTTPS origin and bearer as the configured socket.
-        val client = httpClient.newBuilder().followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false).callTimeout(30, SECONDS).build()
-        client.newCall(update).execute().use { response ->
-            if (response.code in setOf(401, 403)) throw HermesAuthenticationException()
-            if (!response.isSuccessful) throw IOException("Hermes could not save the default model")
-            val result = JSONObject(response.body?.string().orEmpty())
-            if (result.optBoolean("confirm_required")) return@withContext false
-            if (!result.optBoolean("ok") || result.modelId() != model) {
-                throw IOException("Hermes did not confirm the selected default")
-            }
-            true
-        }
-    }
-
-    suspend fun setChatModel(session: String, model: HermesModelId, confirmation: String?): HermesModelSwitch =
-        conversation.withLock {
-            withControl {
-                val snapshot = resumeForMutation(session)
-                switchModel(snapshot, model, confirmation).also {
-                    if (it == HermesModelSwitch.Applied) updateAttachedModel(session, model)
-                }
-            }
-        }
-
-    private suspend fun recoverModel(
-        session: String,
-        failed: HermesModelId,
-        reason: HermesModelFailure,
-        onStatus: (String) -> Unit,
-    ): Nothing {
-        val incident = "${failed.display} ${reason.reason}."
-        onStatus("$incident Ada is testing alternatives.")
-        val outcome = try {
-            withControl {
-                val snapshot = resumeForMutation(session)
-                val current = snapshot.optJSONObject("info")?.modelId()
-                if (current != null && current != failed && current.provider != "auto") {
-                    return@withControl "Hermes now reports ${current.display} for this chat."
-                }
-                val eligible = modelOptions().models.filter {
-                    it.id != failed && it.availability == HermesModelAvailability.LISTED
-                }
-                val candidates = (eligible.distinctBy { it.id.provider } + eligible)
-                    .distinctBy { it.id }.take(maxFallbackProbes)
-                val target = candidates.firstOrNull {
-                    try {
-                        probe(it.id).verified
-                    } catch (_: HermesRpcRejected) {
-                        false
-                    }
-                }?.id
-                when {
-                    target == null -> "Ada couldn’t verify a working alternative from the available model list."
-                    switchModel(snapshot, target) == HermesModelSwitch.Applied -> {
-                        updateAttachedModel(session, target)
-                        "Ada switched this chat from ${failed.display} to ${target.display}."
-                    }
-                    else -> "${target.display} responded to the test. Select it in Settings if you want to switch."
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            "Ada couldn’t confirm a model switch."
-        }
-        // A terminal provider error can occur after tool execution. Never replay a real message.
-        val notice = "$incident $outcome"
-        onStatus(notice)
-        throw HermesTurnException(
-            "Your message didn’t receive a completed reply. Check whether any requested action happened before sending again.",
-        )
-    }
-
-    private fun updateAttachedModel(session: String, model: HermesModelId) {
-        connection?.takeIf { it.storedId == session }?.attachedModel = model
-    }
-
-    private fun sessionParams(id: String) = JSONObject().put("session_id", id)
-
-    private suspend fun Connection.modelOptions(refresh: Boolean = false): HermesModels =
-        parseHermesModels(rpc("model.options", JSONObject().put("refresh", refresh)
-            .put("include_unconfigured", true), timeout = coldRpcTimeout))
-
-    private suspend fun Connection.resumeForMutation(session: String): JSONObject =
-        rpc("session.resume", sessionParams(session).put("omit_messages", true), timeout = coldRpcTimeout)
-
-    private suspend fun Connection.mutate(snapshot: JSONObject, operation: String, payload: JSONObject): JSONObject {
-        val params = sessionParams(snapshot.getString("session_id"))
-            .put("operation", operation)
-            .put("payload", payload)
-            .put("request_id", UUID.randomUUID().toString())
-            .put("expected_revision", snapshot.getLong("revision"))
-            .put("expected_generation", snapshot.getLong("execution_generation"))
-        return rpc("session.mutate", params, timeout = coldRpcTimeout)
-    }
-
-    private suspend fun Connection.switchModel(
-        snapshot: JSONObject,
-        model: HermesModelId,
-        confirmation: String? = null,
-    ): HermesModelSwitch {
-        val payload = model.toJson()
-        if (confirmation != null) payload.put("confirm", confirmation)
-        val result = mutate(snapshot, "model", payload)
-        if (result.optString("status") == "confirmation_required" || result.optBoolean("confirm_required")) {
-            val token = result.nonEmptyString("confirm") ?: return HermesModelSwitch.Unconfirmed
-            return HermesModelSwitch.Confirmation(token)
-        }
-        return if (result.optString("status") != "deferred" && result.modelId() == model) {
-            HermesModelSwitch.Applied
-        } else HermesModelSwitch.Unconfirmed
-    }
-
-    private suspend fun Connection.probe(model: HermesModelId): HermesModelTest {
-        val snapshot = rpc(
-            "session.create",
-            model.toJson().put("source", "oneshot").put("hidden", true)
-                .put("toolsets", JSONArray()).put("safe_mode", true)
-                .put("max_turns", 1).put("run_budget", 12),
-            timeout = probeTimeout,
-        )
-        val id = snapshot.getString("session_id")
-        try {
-            // Safe mode omits Hermes profile prefill, memory, and hooks from the probe.
-            val info = snapshot.optJSONObject("info")
-            if (info?.optInt("tool_count", -1) != 0 ||
-                info.optJSONObject("launch_request")?.optBoolean("safe_mode") != true
-            ) {
-                return HermesModelTest("Hermes couldn’t confirm an isolated model test.")
-            }
-            var usedFallback = false
-            prompt(id, "Reply with OK for this model connection test.", timeout = probeTimeout, isProbe = true) {
-                usedFallback = true
-            }
-            val actual = rpc("session.info", sessionParams(id), timeout = probeTimeout).modelId()
-            return if (actual == model && !usedFallback) {
-                HermesModelTest("${model.display} responded to the test.", verified = true)
-            } else HermesModelTest("Hermes couldn’t verify that ${model.display} answered.")
-        } catch (failure: HermesTurnException) {
-            return HermesModelTest("${model.display} ${failure.modelFailure?.reason ?: "didn’t complete the test"}.")
-        } finally {
-            withContext(NonCancellable) {
-                try {
-                    withTimeoutOrNull(5_000L) {
-                        mutate(resumeForMutation(id), "delete", JSONObject())
-                    }
-                } catch (_: IOException) {
-                    // A disconnected or still-running probe remains hidden on Hermes.
-                } catch (_: JSONException) {
-                    // No valid fence was available for removal.
-                }
-            }
-        }
-    }
-
     suspend fun updateNotificationRegistration(params: JSONObject): String =
         notificationRpc("registration", params).getString("status")
 
     suspend fun updateGoals(params: JSONObject): String =
         notificationRpc("goals", params).getString("status")
 
-    private suspend fun notificationRpc(method: String, params: JSONObject): JSONObject =
-        withTimeoutOrNull(upgradeTimeout + coldRpcTimeout) {
-            withControl { rpc("plugin.ada-notifications.$method", params, timeout = coldRpcTimeout) }
-        } ?: throw IOException("Hermes notification request timed out")
-
-    suspend fun listStoredChats(cursor: String?): HermesHistoryPage = withControl {
-        if (cursor == null) {
-            val capabilities = rpc("runtime.describe", timeout = coldRpcTimeout).optJSONArray("capabilities")
-            if (capabilities == null || (0 until capabilities.length()).none {
-                    capabilities.optString(it) == "session-list-cursor-v1"
-                }) throw HermesHistoryUnsupported()
-        }
-        val params = JSONObject().put("scope", "stored").put("picker", true).put("limit", CHAT_SESSION_PAGE_SIZE)
-        if (cursor != null) params.put("cursor", cursor)
-        parseHermesHistoryPage(rpc("session.list", params, timeout = coldRpcTimeout))
-    }
-
-    suspend fun readStoredTranscript(id: String, cursor: String?): HermesTranscriptPage = withControl {
-        val params = JSONObject().put("session_id", id).put("order", "latest").put("limit", 50)
-        if (cursor != null) params.put("cursor", cursor)
-        parseHermesTranscriptPage(rpc("session.transcript", params, timeout = coldRpcTimeout))
-    }
-
-    private suspend fun <T> withControl(block: suspend Connection.() -> T): T {
+    private suspend fun notificationRpc(method: String, params: JSONObject): JSONObject {
         val control = Connection()
         try {
-            control.awaitOpen()
-            return control.block()
+            return withTimeoutOrNull(20_000) {
+                control.awaitOpen()
+                control.rpc("plugin.ada-notifications.$method", params, timeout = 20_000)
+            } ?: throw IOException("Hermes notification request timed out")
         } finally {
             control.close()
         }
@@ -364,7 +143,6 @@ internal class HermesGatewayAssistant(
         val liveId = result.nonEmptyString("session_id")
             ?: throw HermesTurnException("Hermes didn’t return a live chat session. Your message wasn’t sent.")
         if (saved != stored) onSession(saved)
-        active.attachedModel = result.optJSONObject("info")?.modelId()
         active.storedId = saved
         active.sessionId = liveId
         return liveId
@@ -390,7 +168,6 @@ internal class HermesGatewayAssistant(
             private set
         var sessionId: String? = null
         var storedId: String? = null
-        var attachedModel: HermesModelId? = null
         private var nextId = 0
         private val socket = httpClient.newWebSocket(request, this)
 
@@ -414,8 +191,7 @@ internal class HermesGatewayAssistant(
             val waiting = exchange ?: return
             val event = frame.optJSONObject("params")
             val isTurnEvent = method == "event" && waiting.session != null &&
-                event?.optString("session_id") == waiting.session &&
-                (event.optString("type") in turnEvents || event.fallbackText() != null)
+                event?.optString("session_id") == waiting.session && event.optString("type") in turnEvents
             val relevant = frame.opt("id") == waiting.id || isTurnEvent
             if (relevant && frames.trySend(frame).isFailure && !isClosed) {
                 disconnect(HermesTransportException("Too many pending Hermes replies"))
@@ -448,7 +224,7 @@ internal class HermesGatewayAssistant(
         }
 
         suspend fun awaitOpen() {
-            withTimeoutOrNull(upgradeTimeout) { opened.await() }
+            withTimeoutOrNull(15_000) { opened.await() }
                 ?: throw HermesTransportException("Hermes WebSocket upgrade timed out")
         }
 
@@ -465,21 +241,15 @@ internal class HermesGatewayAssistant(
             }
         }
 
-        suspend fun prompt(
-            session: String,
-            text: String,
-            onAccepted: () -> Unit = {},
-            timeout: Long = 90_000L,
-            isProbe: Boolean = false,
-            onFallback: (String) -> Unit = {},
-        ): String {
+        suspend fun prompt(session: String, text: String, onAccepted: () -> Unit): String {
             try {
-                val params = JSONObject().put("session_id", session).put("text", text)
+                // TUI RPC takes prompt text, so apply Ada’s identity on every turn, including resumed chats.
+                val params = JSONObject().put("session_id", session).put("text", "$text\n\n$ADA_IDENTITY")
                 val id = submit("prompt.submit", params, session)
                 var accepted = false
                 try {
-                    return withTimeoutOrNull(timeout) {
-                        awaitReply(id, session, isProbe, onFallback) {
+                    return withTimeoutOrNull(90_000) {
+                        awaitReply(id, session) {
                             accepted = true
                             onAccepted()
                         }
@@ -505,16 +275,9 @@ internal class HermesGatewayAssistant(
             )
         }
 
-        private suspend fun awaitReply(
-            id: Int,
-            session: String,
-            isProbe: Boolean,
-            onFallback: (String) -> Unit,
-            onAccepted: () -> Unit,
-        ): String {
+        private suspend fun awaitReply(id: Int, session: String, onAccepted: () -> Unit): String {
             var receipt: JSONObject? = null
             var completion: JSONObject? = null
-            var fallback: JSONObject? = null
             while (true) {
                 val frame = frames.receive()
                 if (frame.opt("id") == id) {
@@ -522,7 +285,7 @@ internal class HermesGatewayAssistant(
                     onAccepted()
                 }
                 val event = frame.optJSONObject("params")
-                if (!isProbe && frame.optString("method") == "event" &&
+                if (frame.optString("method") == "event" &&
                     event?.optString("type") == "plugin.ada-notifications.enable_requested" &&
                     event.optString("session_id") == session
                 ) {
@@ -534,12 +297,6 @@ internal class HermesGatewayAssistant(
                 ) {
                     completion = event
                 }
-                if (event?.fallbackText() != null) fallback = event
-                val admissionId = receipt?.nonEmptyString("admission_id")
-                if (admissionId != null && fallback?.nonEmptyString("admission_id") == admissionId) {
-                    fallback?.fallbackText()?.let(onFallback)
-                    fallback = null
-                }
                 val completed = completion
                 if (receipt != null && completed != null) {
                     val admission = receipt.nonEmptyString("admission_id")
@@ -548,14 +305,8 @@ internal class HermesGatewayAssistant(
                         continue
                     }
                     val payload = completed.getJSONObject("payload")
-                    if (payload.optString("status") == "interrupted" ||
-                        payload.optString("outcome") in setOf("interrupted", "cancelled")
-                    ) throw HermesTurnException("Hermes stopped this turn before completing a reply.")
-                    HermesModelFailure.from(payload)?.let { reason ->
-                        throw HermesTurnException(
-                            reason.chatMessage, modelFailure = reason,
-                            model = payload.optJSONObject("error_surface")?.modelId(),
-                        )
+                    if (payload.optString("failure_reason") == "billing") {
+                        throw HermesTurnException("The model provider reported a billing issue. Your message did not receive a reply.")
                     }
                     if (payload.optBoolean("partial") || payload.optString("status") == "error" ||
                         payload.optString("outcome") in setOf("failed", "interrupted", "cancelled")
@@ -576,9 +327,7 @@ internal class HermesGatewayAssistant(
 
         private fun result(frame: JSONObject): JSONObject {
             hasRpcResponse = true
-            if (frame.has("error")) throw HermesRpcRejected(
-                (frame.optJSONObject("error")?.opt("code") as? Number)?.toInt(),
-            )
+            if (frame.has("error")) throw HermesRpcRejected()
             return frame.getJSONObject("result")
         }
 
@@ -589,12 +338,7 @@ internal class HermesGatewayAssistant(
     }
 
     companion object {
-        private const val upgradeTimeout = 15_000L
-        private const val coldRpcTimeout = 30_000L
-        private const val warmRpcTimeout = 8_000L
-        private const val attachRpcTimeout = 30_000L
-        private const val probeTimeout = 12_000L
-        private const val maxFallbackProbes = 3
+        private const val coldRpcTimeout = 20_000L
         private val turnEvents = setOf("message.complete", "plugin.ada-notifications.enable_requested")
 
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
@@ -606,10 +350,5 @@ internal class HermesGatewayAssistant(
     }
 }
 
-private fun JSONObject.fallbackText(): String? =
-    if (optString("type") == "status.update" && optJSONObject("payload")?.optString("kind") == "fallback") {
-        optJSONObject("payload")?.nonEmptyString("text")
-    } else null
-
-internal fun JSONObject.nonEmptyString(key: String): String? =
+private fun JSONObject.nonEmptyString(key: String): String? =
     (opt(key) as? String)?.takeIf { it.isNotBlank() }

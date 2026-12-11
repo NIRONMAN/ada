@@ -3,7 +3,10 @@ package dev.ada.mobile
 import android.app.PendingIntent
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,17 +70,13 @@ internal fun AdaUpdateControls() {
         Text("Build ${release.version} is available.", style = MaterialTheme.typography.bodyMedium)
     }
     if (message != null) {
-        Text(
-            message,
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium)
     }
 
-    val button = Modifier.fillMaxWidth()
+    val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     if (confirmation != null) {
-        AdaPrimaryButton(
+        Button(
             onClick = {
                 try {
                     confirmation.send()
@@ -87,7 +87,7 @@ internal fun AdaUpdateControls() {
             modifier = button,
         ) { Text("Continue installation") }
     } else if (release != null && !working && !activeSession) {
-        AdaPrimaryButton(
+        Button(
             onClick = {
                 checkStatus = null
                 context.startActivity(updates.entryIntent(release))
@@ -96,7 +96,7 @@ internal fun AdaUpdateControls() {
         ) { Text("Update") }
     }
 
-    AdaSecondaryButton(
+    OutlinedButton(
         onClick = {
             checking = true
             checkStatus = null

@@ -3,8 +3,7 @@ package dev.ada.mobile
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -34,15 +33,10 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
     Text(
         if (notificationsAllowed) "Android notifications allowed." else "Android notifications are off. Restore access in Android Settings.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = MaterialTheme.typography.bodyMedium,
     )
     if (!NotificationEnrollment.available(context)) {
-        localStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        Text(
-            "Firebase is unavailable in this build.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        localStatus?.let { Text(it) }
+        Text("Firebase is unavailable in this build.")
         return
     }
     val message = localStatus ?: when (status) {
@@ -57,25 +51,14 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
         else -> null
     }
     if (message != null) {
-        Text(
-            message,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
     if (canReceive || status == "pending") {
-        AdaSecondaryButton(
-            onClick = { localStatus = null; enrollment.disable() },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Disable notifications") }
+        OutlinedButton(onClick = { localStatus = null; enrollment.disable() }) { Text("Disable notifications") }
     } else if (status != "disabling" && notificationsAllowed) {
-        AdaSecondaryButton(
-            onClick = {
-                localStatus = if (enrollment.enable()) null else "Connect to the Hermes Agent gateway first."
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Enable notifications") }
+        OutlinedButton(onClick = {
+            localStatus = if (enrollment.enable()) null else "Connect to the Hermes Agent gateway first."
+        }) { Text("Enable notifications") }
     }
 }
 
@@ -90,42 +73,21 @@ internal fun CallSettings(onCallDemo: (String) -> Unit) {
         fullScreen = alerts.fullScreenAllowed()
         channelNeedsAttention = alerts.callChannelNeedsAttention()
     }
-    Text(
-        "Let Hermes ring this phone for urgent alerts or for updates you leave unopened for ten minutes.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    AdaSecondaryButton(
-        onClick = {
-            alerts.setCallsEnabled(!enabled)
-            enabled = alerts.callsEnabled()
-        },
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text(if (enabled) "Turn off incoming calls" else "Allow incoming calls") }
+    Text("Let Hermes ring this phone for urgent alerts or for updates you leave unopened for ten minutes.")
+    OutlinedButton(onClick = {
+        alerts.setCallsEnabled(!enabled)
+        enabled = alerts.callsEnabled()
+    }) { Text(if (enabled) "Turn off incoming calls" else "Allow incoming calls") }
     if (enabled && !fullScreen && Build.VERSION.SDK_INT >= 34) {
-        Text(
-            "Full-screen call access is off. Restore access in Android Settings for lock-screen alerts.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("Full-screen call access is off. Restore access in Android Settings for lock-screen alerts.")
     }
     if (enabled && channelNeedsAttention) {
-        Text(
-            "Allow Ada calls to pop up and play a ringtone in Android notification settings.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        AdaSecondaryButton(
-            onClick = {
-                context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .putExtra(Settings.EXTRA_CHANNEL_ID, AdaAlerts.CALL_CHANNEL))
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Open Ada call notification settings") }
+        Text("Allow Ada calls to pop up and play a ringtone in Android notification settings.")
+        OutlinedButton(onClick = {
+            context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, AdaAlerts.CALL_CHANNEL))
+        }) { Text("Open Ada call notification settings") }
     }
-    AdaSecondaryButton(
-        onClick = { onCallDemo(CALL_DEMO_MESSAGE) },
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text("Try an Ada call") }
+    OutlinedButton(onClick = { onCallDemo(CALL_DEMO_MESSAGE) }) { Text("Try an Ada call") }
 }

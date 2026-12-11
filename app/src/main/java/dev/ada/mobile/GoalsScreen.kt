@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -31,10 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -105,101 +103,96 @@ internal fun GoalsScreen(modifier: Modifier) {
     val hasChanges = !configured || selected != store.selectedApps || minutes != store.limit || applications != store.target
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        AdaSectionCard("Screen time") {
-            Text("Set a daily limit for the apps you choose. Ada reads their foreground time through Android Usage Access.")
-            Text(if (today?.usageMinutes == null) "Selected-app time unavailable today."
-                else "${today.usageMinutes} min today · ${store.limit} min limit")
-            if ((today?.usageMinutes ?: 0) >= store.limit) {
-                Text("Daily screen-time limit reached.")
-            }
-            if (!usageAllowed) {
-                Text("Usage Access is off. You can restore it in Android Settings.")
-            }
-            OutlinedTextField(limit, { limit = it.take(3) }, modifier = Modifier.fillMaxWidth(), label = { Text("Daily limit in minutes") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            TextButton(onClick = { confirm = "apps" }) { Text("Choose apps (${selected.size})") }
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Screen time", style = MaterialTheme.typography.titleLarge)
+        Text("Set a daily limit for the apps you choose. Ada reads their foreground time through Android Usage Access.")
+        Text(if (today?.usageMinutes == null) "Selected-app time unavailable today."
+            else "${today.usageMinutes} min today · ${store.limit} min limit")
+        if ((today?.usageMinutes ?: 0) >= store.limit) {
+            Text("Daily screen-time limit reached.")
         }
-
-        AdaSectionCard("Job applications") {
-            Text("Record each application you submit. App usage is measured separately.")
-            OutlinedTextField(target, { target = it.take(2) }, modifier = Modifier.fillMaxWidth(), label = { Text("Daily application target") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            AdaPrimaryButton(modifier = Modifier.fillMaxWidth(), enabled = hasChanges && minutes in 1..720 && applications in 1..20, onClick = {
-                store.saveSettings(selected, checkNotNull(minutes), checkNotNull(applications))
-                configured = true
-                sharing.enqueue()
-                refresh++
-                feedback = "Goals saved."
-            }) { Text("Save goals") }
-            if (configured) {
-                Text("${today?.applications ?: 0} of ${store.target} applications logged today")
-                Column {
-                    AdaSecondaryButton(onClick = {
-                        store.logApplication()
-                        sharing.enqueue()
-                        refresh++
-                    }) { Text("Log application") }
-                    TextButton(enabled = (today?.applications ?: 0) > 0, onClick = {
-                        store.undoApplication()
-                        sharing.enqueue()
-                        refresh++
-                    }) { Text("Undo check-in") }
-                }
-            }
+        if (!usageAllowed) {
+            Text("Usage Access is off. You can restore it in Android Settings.")
         }
+        OutlinedTextField(limit, { limit = it.take(3) }, label = { Text("Daily limit in minutes") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        TextButton(onClick = { confirm = "apps" }) { Text("Choose apps (${selected.size})") }
 
-        AdaSectionCard("Recap") {
-            TextButton(onClick = { recap = !recap; refresh++ }) {
-                Text(if (recap) "Hide last 7 days" else "Show last 7 days")
-            }
-            if (recap && days.isNotEmpty()) {
-                val measuredDays = days.mapNotNull { it.usageMinutes }
-                Text("${days.sumOf { it.applications }} applications logged in the last 7 days")
-                if (measuredDays.isNotEmpty()) {
-                    Text("${measuredDays.sum()} min across ${measuredDays.size} measured days")
-                }
-                days.asReversed().forEach { day ->
-                    Text("${day.date} · ${day.usageMinutes?.let { "$it min" } ?: "usage unavailable"} · ${day.applications} logged")
-                }
+        Text("Job applications", style = MaterialTheme.typography.titleLarge)
+        Text("Record each application you submit. App usage is measured separately.")
+        OutlinedTextField(target, { target = it.take(2) }, label = { Text("Daily application target") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        Button(enabled = hasChanges && minutes in 1..720 && applications in 1..20, onClick = {
+            store.saveSettings(selected, checkNotNull(minutes), checkNotNull(applications))
+            configured = true
+            sharing.enqueue()
+            refresh++
+            feedback = "Goals saved."
+        }) { Text("Save goals") }
+        if (configured) {
+            Text("${today?.applications ?: 0} of ${store.target} applications logged today")
+            Row {
+                Button(onClick = {
+                    store.logApplication()
+                    sharing.enqueue()
+                    refresh++
+                }) { Text("Log application") }
+                TextButton(enabled = (today?.applications ?: 0) > 0, onClick = {
+                    store.undoApplication()
+                    sharing.enqueue()
+                    refresh++
+                }) { Text("Undo check-in") }
             }
         }
 
-        AdaSectionCard("Hermes coaching") {
-            Text("Share today’s selected-app minutes, progress counts and goal targets with your enrolled Hermes gateway. App names, usage events and your clip stay on this phone. Hermes removes daily summaries older than 14 days when it runs a coaching check. Checks and delivery can be delayed.")
-            Text("Quiet hours are 10 pm to 8 am on this phone.")
-            when (mode) {
-                "share" -> {
-                    TextButton(onClick = { sharing.stop(delete = false) }) { Text("Pause sharing") }
-                    TextButton(onClick = {
-                        sharing.snooze()
-                        feedback = "Coaching snoozed for one hour."
-                    }) { Text("Snooze for one hour") }
-                }
-                "delete" -> TextButton(onClick = { sharing.enqueue() }) { Text("Retry Hermes deletion") }
-                else -> AdaSecondaryButton(enabled = configured, onClick = {
-                    feedback = if (sharing.enable()) "Requested sharing with Hermes."
-                        else if (mode == "pause") "Enable Ada notifications on the original Hermes connection to resume."
-                        else "Connect Hermes and enable Ada notifications to share."
-                }) { Text(if (mode == "pause") "Resume sharing with Hermes" else "Share with Hermes") }
+        Text("Recap", style = MaterialTheme.typography.titleLarge)
+        TextButton(onClick = { recap = !recap; refresh++ }) {
+            Text(if (recap) "Hide last 7 days" else "Show last 7 days")
+        }
+        if (recap && days.isNotEmpty()) {
+            val measuredDays = days.mapNotNull { it.usageMinutes }
+            Text("${days.sumOf { it.applications }} applications logged in the last 7 days")
+            if (measuredDays.isNotEmpty()) {
+                Text("${measuredDays.sum()} min across ${measuredDays.size} measured days")
             }
-            when (sharingStatus) {
-                "pending" -> Text("Waiting for Hermes.")
-                "retry" -> Text("Ada couldn’t reach Hermes. It will retry.")
-                "original_connection_needed" -> Text("Reconnect the original Hermes gateway to finish this request.")
-                "notifications_needed" -> Text("Enable and enroll Ada notifications to sync coaching.")
-                "server_unavailable", "invalid", "stale", "not_registered" ->
-                    Text("Hermes couldn’t accept the request. Check its Ada plugin and enrollment.")
-                "shared" -> Text("Hermes received the summary.")
-                "schedule_unavailable" -> Text("Hermes received the summary but couldn’t schedule recaps.")
-                "paused" -> Text("Hermes confirmed the pause.")
-                "deleted" -> Text("Hermes confirmed deletion.")
-            }
-            if (mode != null && mode != "delete") {
-                TextButton(onClick = { confirm = "delete" }) { Text("Delete Hermes goal data") }
+            days.asReversed().forEach { day ->
+                Text("${day.date} · ${day.usageMinutes?.let { "$it min" } ?: "usage unavailable"} · ${day.applications} logged")
             }
         }
 
+        Text("Hermes coaching", style = MaterialTheme.typography.titleLarge)
+        Text("Share today’s selected-app minutes, progress counts and goal targets with your enrolled Hermes gateway. App names, usage events and your clip stay on this phone. Hermes removes daily summaries older than 14 days when it runs a coaching check. Checks and delivery can be delayed.")
+        Text("Quiet hours are 10 pm to 8 am on this phone.")
+        when (mode) {
+            "share" -> {
+                TextButton(onClick = { sharing.stop(delete = false) }) { Text("Pause sharing") }
+                TextButton(onClick = {
+                    sharing.snooze()
+                    feedback = "Coaching snoozed for one hour."
+                }) { Text("Snooze for one hour") }
+            }
+            "delete" -> TextButton(onClick = { sharing.enqueue() }) { Text("Retry Hermes deletion") }
+            else -> Button(enabled = configured, onClick = {
+                feedback = if (sharing.enable()) "Requested sharing with Hermes."
+                    else if (mode == "pause") "Enable Ada notifications on the original Hermes connection to resume."
+                    else "Connect Hermes and enable Ada notifications to share."
+            }) { Text(if (mode == "pause") "Resume sharing with Hermes" else "Share with Hermes") }
+        }
+        when (sharingStatus) {
+            "pending" -> Text("Waiting for Hermes.")
+            "retry" -> Text("Ada couldn’t reach Hermes. It will retry.")
+            "original_connection_needed" -> Text("Reconnect the original Hermes gateway to finish this request.")
+            "notifications_needed" -> Text("Enable and enroll Ada notifications to sync coaching.")
+            "server_unavailable", "invalid", "stale", "not_registered" ->
+                Text("Hermes couldn’t accept the request. Check its Ada plugin and enrollment.")
+            "shared" -> Text("Hermes received the summary.")
+            "schedule_unavailable" -> Text("Hermes received the summary but couldn’t schedule recaps.")
+            "paused" -> Text("Hermes confirmed the pause.")
+            "deleted" -> Text("Hermes confirmed deletion.")
+        }
+        if (mode != null && mode != "delete") {
+            TextButton(onClick = { confirm = "delete" }) { Text("Delete Hermes goal data") }
+        }
         TextButton(onClick = { chooseClip.launch(arrayOf("video/*")) }) {
             Text(if (clip == null) "Choose motivational clip" else "Change motivational clip")
         }
@@ -212,9 +205,7 @@ internal fun GoalsScreen(modifier: Modifier) {
             }) { Text("Remove clip") }
         }
         TextButton(onClick = { confirm = "clear" }) { Text("Clear local goal data") }
-        feedback?.let {
-            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
+        feedback?.let { Text(it) }
     }
 
     when (confirm) {

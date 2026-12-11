@@ -107,7 +107,7 @@ internal fun PermissionOnboarding(
         settingsError = !activity.openAdaPermissionSettings(action)
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center,
@@ -122,13 +122,9 @@ internal fun PermissionOnboarding(
                     Text(
                         "Set up Ada",
                         modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.displaySmall,
+                        style = MaterialTheme.typography.headlineLarge,
                     )
-                    Text(
-                        "Allow these Android permissions to continue.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    Text("Allow these Android permissions to continue. You can set up Hermes and incoming calls in Ada Settings.")
                 }
                 PermissionCard(
                     title = "Notifications",
@@ -136,14 +132,14 @@ internal fun PermissionOnboarding(
                     allowed = permissions.notificationsAllowed,
                 ) {
                     when (permissions.notificationAction) {
-                        NotificationPermissionAction.REQUEST -> AdaSecondaryButton(onClick = {
+                        NotificationPermissionAction.REQUEST -> OutlinedButton(onClick = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 settingsError = false
                                 preferences.edit().putBoolean("notifications_requested", true).apply()
                                 launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         }) { Text("Allow notifications") }
-                        NotificationPermissionAction.SETTINGS -> AdaSecondaryButton(onClick = {
+                        NotificationPermissionAction.SETTINGS -> OutlinedButton(onClick = {
                             openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         }) { Text("Open Android notification settings") }
                         null -> Unit
@@ -161,7 +157,7 @@ internal fun PermissionOnboarding(
                         allowed = permissions.fullScreenAllowed,
                     ) {
                         if (!permissions.fullScreenAllowed) {
-                            AdaSecondaryButton(onClick = { openSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }) {
+                            OutlinedButton(onClick = { openSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }) {
                                 Text("Open full-screen alert settings")
                             }
                         }
@@ -173,7 +169,7 @@ internal fun PermissionOnboarding(
                     allowed = permissions.usageAccessAllowed,
                 ) {
                     if (!permissions.usageAccessAllowed) {
-                        AdaSecondaryButton(onClick = { openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
+                        OutlinedButton(onClick = { openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
                             Text("Open Android Usage Access")
                         }
                     }
@@ -185,13 +181,13 @@ internal fun PermissionOnboarding(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                AdaPrimaryButton(
+                Button(
                     onClick = {
                         permissions = readPermissions()
                         if (permissions.canContinue) onContinue()
                     },
                     enabled = permissions.canContinue,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Continue") }
             }
         }
@@ -200,17 +196,17 @@ internal fun PermissionOnboarding(
 
 @Composable
 private fun PermissionCard(title: String, description: String, allowed: Boolean, actions: @Composable () -> Unit) {
-    AdaSectionCard(
-        title = title,
-        badge = {
-            AdaStatusPill(
-                label = if (allowed) "Allowed" else "Required",
-                tone = if (allowed) AdaStatusTone.POSITIVE else AdaStatusTone.WARNING,
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text(description)
+            Text(
+                if (allowed) "Allowed" else "Required",
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
             )
-        },
-    ) {
-        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        actions()
+            actions()
+        }
     }
 }

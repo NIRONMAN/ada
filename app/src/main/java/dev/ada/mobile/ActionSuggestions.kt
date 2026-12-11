@@ -74,10 +74,10 @@ private object AboveActionButton : PopupPositionProvider {
 @Composable
 internal fun ActionSuggestions(
     enabled: Boolean,
-    visibility: MutableTransitionState<Boolean>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val visibility = remember { MutableTransitionState(false) }
     val transition = rememberTransition(visibility, label = "Action suggestions")
     val rotation by transition.animateFloat(
         transitionSpec = { tween(190) },
@@ -87,7 +87,7 @@ internal fun ActionSuggestions(
     var anchorTop by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val availableHeight = with(density) { anchorTop.coerceAtLeast(0f).toDp() }
-    val pillHeight = with(density) { maxOf(44.dp, 20.sp.toDp() + 12.dp) }
+    val pillHeight = with(density) { maxOf(36.dp, 20.sp.toDp() + 8.dp) }
     val rowHeight = pillHeight + 4.dp
 
     Box(modifier.onGloballyPositioned { anchorTop = it.positionInWindow().y }) {
@@ -180,10 +180,10 @@ private fun SuggestionPill(
             },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            contentColor = MaterialTheme.colorScheme.primary,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 Text(label, style = MaterialTheme.typography.labelLarge)
             }
         }
