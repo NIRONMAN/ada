@@ -27,6 +27,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -448,6 +449,60 @@ class HermesGatewayAssistantTest {
                 runBlocking { assistant.reply(listOf(Message(Role.USER, "hello"))) { acceptedCount++ } }
             }
             assertEquals(1, acceptedCount)
+        }
+    }
+
+    @Test
+    fun pagesThroughStoredProfileChatsAndReadsOnlyConversationRows() {
+        val calls = mutableListOf<Pair<String, JSONObject>>()
+        withGatewayClient(upgrades = 3, gateway = {
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val request = JSONObject(text)
+                    val method = request.getString("method")
+                    val params = request.getJSONObject("params")
+                    calls += method to params
+                    val result = when (method) {
+                        "runtime.describe" -> JSONObject().put("capabilities", JSONArray(listOf("session-list-cursor-v1")))
+                        "session.list" -> {
+                            val secondPage = params.has("cursor")
+                            val row = JSONObject()
+                                .put("session_id", if (secondPage) "local-2" else "desktop-1")
+                                .put("source", if (secondPage) "local" else "desktop")
+                            JSONObject().put("sessions", JSONArray().put(row))
+                                .put("next_cursor", if (secondPage) JSONObject.NULL else "next-page")
+                        }
+                        "session.transcript" -> JSONObject().put("next_cursor", JSONObject.NULL)
+                            .put("rows", JSONArray()
+                                .put(JSONObject().put("row_kind", "message").put("role", "user").put("text", "Hello"))
+                                .put(JSONObject().put("row_kind", "tool").put("role", "assistant").put("text", "Hidden"))
+                                .put(JSONObject().put("row_kind", "message").put("role", "assistant").put("text", "Hi")))
+                        else -> error("Unexpected profile RPC: $method")
+                    }
+                    webSocket.send(JSONObject().put("id", request.getInt("id")).put("result", result).toString())
+                }
+            }
+        }) { client, server ->
+            HermesGatewayAssistant(server.url("/").toString(), "test-token", client).use { assistant ->
+                runBlocking {
+                    val first = assistant.listStoredChats(null)
+                    assertEquals("Desktop", first.chats.single().source)
+                    assertEquals("next-page", first.nextCursor)
+                    assertEquals("Local", assistant.listStoredChats(first.nextCursor).chats.single().source)
+                    assertEquals(
+                        listOf(Message(Role.USER, "Hello"), Message(Role.ASSISTANT, "Hi")),
+                        assistant.readStoredTranscript(first.chats.single().id, null).messages,
+                    )
+                }
+            }
+            assertEquals(
+                listOf("runtime.describe", "session.list", "session.list", "session.transcript"),
+                calls.map { it.first },
+            )
+            assertEquals("stored", calls[1].second.getString("scope"))
+            assertEquals("next-page", calls[2].second.getString("cursor"))
+            assertEquals("desktop-1", calls[3].second.getString("session_id"))
+            repeat(3) { assertEquals("Bearer test-token", server.takeRequest().getHeader("Authorization")) }
         }
     }
 

@@ -244,6 +244,8 @@ class ChatViewModelTest {
                 .map { it.summary }
                 .drop(offset)
                 .take(limit)
+        override fun gatewayIds(scope: String) =
+            records.filterKeys { it.first == scope }.values.mapNotNull { it.gatewayId }.toSet()
         override fun activeId(scope: String) = selected[scope]
         override fun select(scope: String, id: String?) { selected[scope] = id }
         override fun load(scope: String, id: String) = records[scope to id]

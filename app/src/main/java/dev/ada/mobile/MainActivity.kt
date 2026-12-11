@@ -176,8 +176,12 @@ private fun AdaScreen(
     LaunchedEffect(updateOpenRequest) {
         if (updateOpenRequest > 0) navigate(AdaDestination.SETTINGS)
     }
-    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT) {
-        if (drawer.isOpen) navigate(destination) else navigate(AdaDestination.CHAT)
+    BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT || state.profileTranscript != null) {
+        when {
+            drawer.isOpen -> navigate(destination)
+            destination != AdaDestination.CHAT -> navigate(AdaDestination.CHAT)
+            else -> chat.closeProfileTranscript()
+        }
     }
 
     ModalNavigationDrawer(
@@ -189,7 +193,7 @@ private fun AdaScreen(
                     state = state,
                     destination = destination,
                     isOpen = drawer.isOpen,
-                    onChat = { navigate(AdaDestination.CHAT) },
+                    onChat = { chat.closeProfileTranscript(); navigate(AdaDestination.CHAT) },
                     onGoals = { navigate(AdaDestination.GOALS) },
                     onSettings = { navigate(AdaDestination.SETTINGS) },
                     onClose = { navigate(destination) },
@@ -199,6 +203,12 @@ private fun AdaScreen(
                     onLoadMore = chat::loadMoreChats,
                     onRename = chat::renameChat,
                     onDelete = chat::deleteChat,
+                    onLoadProfile = chat::openProfileHistory,
+                    onRefreshProfile = { chat.loadProfileHistory(refresh = true) },
+                    onNextProfilePage = { chat.loadProfileHistory() },
+                    onReadProfileChat = { id ->
+                        chat.openProfileTranscript(id).also { if (it) navigate(AdaDestination.CHAT) }
+                    },
                 )
             }
         },
@@ -208,11 +218,11 @@ private fun AdaScreen(
             topBar = {
                 AdaHeader(
                     title = when (destination) {
-                        AdaDestination.CHAT -> state.selectedSession?.title ?: "Ada"
+                        AdaDestination.CHAT -> state.profileTranscript?.chat?.title ?: state.selectedSession?.title ?: "Ada"
                         AdaDestination.GOALS -> "Goals"
                         AdaDestination.SETTINGS -> "Settings"
                     },
-                    connection = state.connection.takeIf { destination == AdaDestination.CHAT },
+                    connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
                     onMenu = {
                         focus.clearFocus()
                         scope.launch { drawer.open() }
@@ -227,7 +237,16 @@ private fun AdaScreen(
                 val content = Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 20.dp)
                 when (destination) {
                     AdaDestination.CHAT -> screenState.SaveableStateProvider("chat") {
-                        ChatScreen(chat, state, content, onCallDemo) { navigate(AdaDestination.SETTINGS) }
+                        val transcript = state.profileTranscript
+                        if (transcript == null) {
+                            ChatScreen(chat, state, content, onCallDemo) { navigate(AdaDestination.SETTINGS) }
+                        } else {
+                            key(transcript.chat.id) {
+                                ProfileChatView(
+                                    transcript, content, chat::closeProfileTranscript, chat::loadProfileTranscript,
+                                )
+                            }
+                        }
                     }
                     AdaDestination.GOALS -> GoalsScreen(modifier = content)
                     AdaDestination.SETTINGS -> AdaSettings(
