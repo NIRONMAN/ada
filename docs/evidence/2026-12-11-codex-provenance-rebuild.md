@@ -11,7 +11,7 @@ The earlier v5 release contains code delivered through sessions that used Gemini
 | Connection behavior and integration | A Gemini run authored the timeout and rate-limit change in `2d18d9d` and resolved the updates merge in `a3f0978`. | Reconstructed the setup and RPC budgets and failure reporting. Reapplied the original Codex updates change from `ba1d788` with a fresh navigation resolution. |
 | Native redesign | The Gemini checkpoint `9625b3a` contains nine changed source files. The later Codex session continued from those files and committed `0097e0d`. | Built a new theme, welcome treatment, and screen grouping from the pre-redesign Compose sources. |
 | Hermes model management | The Gemini checkpoint `f890779` has no source delta. The Codex run implemented and committed `388bdd5`. | Reapplied the Codex patch to the rebuilt transport and screens. |
-| Edith verification and Gmail research | The Edith gateway runs outside this repo. The working-copy Gmail research is outside the candidate. | Used no external gateway deployment or untracked Gmail draft to build or verify this candidate. |
+| Edith verification and Gmail research | The Edith gateway runs outside this repo. The original Gmail draft matches the first Codex checkpoint `aac945a` byte for byte. | The rebuilt Android checks used synthetic fixtures. The independently verified research note was integrated separately. |
 
 The branch starts at `a8b363d`, before the identified mixed commits. The audit used available T3 run records, Git checkpoints, and patch comparisons. Those records establish the origin of the identified changes and do not certify unrecorded activity or interpret the hackathon rules.
 
@@ -25,4 +25,4 @@ Codex used GPT-6.2-sol with medium reasoning effort for the provenance audit, Ko
 
 ## Release status
 
-This is a local candidate branch with a runnable debug APK. The previously published main branch and v5 APK retain their original provenance.
+The Android rebuild was replayed onto published main by fast-forward. Its tracked application source matches the tested local candidate `50a7573`. Earlier commits and the v5 APK remain the historical record. The Android release workflow builds and signs the updated APK from main.
