@@ -80,7 +80,12 @@ class MainActivity : ComponentActivity() {
             initializer {
                 val enrollment = NotificationEnrollment(applicationContext)
                 val alerts = AdaAlerts(applicationContext)
-                ChatViewModel(AndroidHermesCredentialStore(applicationContext), AndroidChatSessionStore(applicationContext)) {
+                val usage = AppUsageReport(applicationContext)
+                ChatViewModel(
+                    AndroidHermesCredentialStore(applicationContext),
+                    AndroidChatSessionStore(applicationContext),
+                    readAppUsage = usage::today,
+                ) {
                     when {
                         !NotificationEnrollment.available(applicationContext) -> AdaCallReadiness.UNAVAILABLE
                         enrollment.status != "registered" || !enrollment.acceptsPush() -> AdaCallReadiness.NOTIFICATIONS_OFF
@@ -185,6 +190,16 @@ private fun AdaScreen(
             destination != AdaDestination.CHAT -> navigate(AdaDestination.CHAT)
             else -> chat.closeProfileTranscript()
         }
+    }
+
+    if (state.usageShareRequested) {
+        AlertDialog(
+            onDismissRequest = chat::dismissUsageShare,
+            title = { Text("Share today’s app usage?") },
+            text = { Text("Ada will send app names and foreground durations to your connected agent. Its reply will appear in this chat.") },
+            confirmButton = { TextButton(onClick = chat::confirmUsageShare) { Text("Share and send") } },
+            dismissButton = { TextButton(onClick = chat::dismissUsageShare) { Text("Cancel") } },
+        )
     }
 
     ModalNavigationDrawer(

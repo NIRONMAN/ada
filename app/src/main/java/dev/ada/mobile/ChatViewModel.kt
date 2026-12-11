@@ -22,6 +22,7 @@ internal data class ChatState(
     val messages: List<Message> = emptyList(),
     val draft: String = "",
     val sending: Boolean = false,
+    val usageShareRequested: Boolean = false,
     val replyAccepted: Boolean = false,
     val error: String? = null,
     val notificationRequest: String? = null,
@@ -73,6 +74,7 @@ internal class ChatViewModel(
     private val store: HermesCredentialStore,
     private val sessions: ChatSessionStore,
     private val gatewayClient: OkHttpClient = HermesGatewayAssistant.defaultClient,
+    private val readAppUsage: suspend () -> String? = { null },
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
@@ -98,7 +100,7 @@ internal class ChatViewModel(
 
     fun editDraft(text: String) {
         if (state.value.sending) return
-        mutableState.value = mutableState.value.copy(draft = text)
+        mutableState.value = mutableState.value.copy(draft = text, usageShareRequested = false)
     }
 
     fun canManageModels(): Boolean = assistant is HermesGatewayAssistant
@@ -566,7 +568,19 @@ internal class ChatViewModel(
         }
     }
 
-    fun send(onCallDemo: (String) -> Unit) {
+    fun send(onCallDemo: (String) -> Unit) = send(onCallDemo, shareUsage = false)
+
+    fun dismissUsageShare() {
+        mutableState.value = state.value.copy(usageShareRequested = false)
+    }
+
+    fun confirmUsageShare() {
+        if (!state.value.usageShareRequested) return
+        dismissUsageShare()
+        send({}, shareUsage = true)
+    }
+
+    private fun send(onCallDemo: (String) -> Unit, shareUsage: Boolean) {
         val current = state.value
         val text = current.draft.trim()
         if (text.isEmpty() || current.sending || current.modelSettings.busy || current.profileTranscript != null) return
@@ -581,6 +595,11 @@ internal class ChatViewModel(
         }
         if (activeAssistant == null) {
             mutableState.value = current.copy(error = "Set up a connection in Settings to send a message.")
+            return
+        }
+        val wantsUsage = isAppUsageRequest(text)
+        if (wantsUsage && !shareUsage) {
+            mutableState.value = current.copy(usageShareRequested = true, error = null)
             return
         }
         val wantsNotifications = enableNotifications.matches(text)
@@ -608,7 +627,7 @@ internal class ChatViewModel(
                 return
             }
         }
-        if (!saveBeforeSend(current.messages, current.draft)) return
+        if (!wantsUsage && !saveBeforeSend(current.messages, current.draft)) return
         cancelConnectionCheck()
         mutableState.value = state.value.copy(
             messages = history,
@@ -624,10 +643,23 @@ internal class ChatViewModel(
         )
         viewModelScope.launch {
             try {
+                val usage = if (wantsUsage) readAppUsage() else null
+                if (wantsUsage && usage == null) {
+                    mutableState.value = state.value.copy(
+                        messages = current.messages,
+                        draft = current.draft,
+                        sending = false,
+                        connection = current.connection,
+                        error = "App usage is unavailable. Check Android Settings → Usage Access for Ada and try again.",
+                    )
+                    return@launch
+                }
+                if (wantsUsage) saveTurn(current.messages, current.draft)
+                val request = if (usage == null) text else "$text\n\n$usage"
                 val outgoing = if (activeAssistant is HermesGatewayAssistant) {
                     val instructions = if (wantsCall) "$hermesScheduleInstructions $adaCallInstructions" else hermesScheduleInstructions
-                    history.dropLast(1) + Message(Role.USER, "$text\n\n$instructions")
-                } else history
+                    history.dropLast(1) + Message(Role.USER, "$request\n\n$instructions")
+                } else current.messages + Message(Role.USER, request)
                 val onAccepted = {
                     mutableState.value = state.value.copy(replyAccepted = true, connection = HermesConnectionStatus.CONNECTED)
                 }

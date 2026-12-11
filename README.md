@@ -82,6 +82,14 @@ there to remove the registration before changing or forgetting the connected
 Hermes server.
 [FCM registration guidance](https://firebase.google.com/docs/cloud-messaging/manage-tokens)
 
+### App usage in chat
+
+Ask “my mobile usage” or “show me my screen time today” for today’s
+per-app foreground durations. Ada reads Android Usage Access after you choose
+**Share and send**. It sends the app names and durations to the connected agent,
+whose reply appears in chat. Android may report a package name when Ada cannot
+resolve the app’s display name.
+
 ### Ada Goals
 
 Open **Goals** to set a daily limit across selected apps and a daily job
@@ -94,7 +102,7 @@ history and local check-ins.
 With Ada notifications enrolled on the authenticated Hermes gateway, choose
 **Share with Hermes** to enable coaching. Ada sends today’s total minutes across
 the selected apps, check-in count, targets and local time zone. Usage events,
-app names and the selected video stay on the phone. Hermes stores one summary
+app names and the selected video stay on the phone during Goals coaching. Hermes stores one summary
 per day and removes summaries older than 14 days during coaching checks. **Pause sharing** stops new uploads and local
 delivery. **Delete Hermes goal data** requests deletion from the original
 gateway. Do this before switching connections if you want confirmation from that

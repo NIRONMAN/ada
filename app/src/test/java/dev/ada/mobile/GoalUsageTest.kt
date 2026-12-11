@@ -29,6 +29,17 @@ class GoalUsageTest {
         assertEquals(0L, selectedForegroundMillis(events, start = 30, end = 60))
     }
 
+    @Test fun appUsageOnlyCountsForegroundWithinTheRequestedDay() {
+        val transitions = listOf(
+            GoalUsageEvent(10_000, UsageTransition.RESUME, "first"),
+            GoalUsageEvent(22_000, UsageTransition.RESUME, "second"),
+            GoalUsageEvent(25_000, UsageTransition.PAUSE, "first"),
+            GoalUsageEvent(40_000, UsageTransition.RESUME, "first"),
+        )
+        val resets = listOf(GoalUsageEvent(30_000, UsageTransition.RESET))
+        assertEquals(15L, appForegroundSeconds(transitions, resets, start = 20_000, end = 45_000))
+    }
+
     @Test fun quietHoursAndSnoozeUsePhoneLocalTime() {
         val morning = ZonedDateTime.parse("2026-12-06T08:00:00+05:30[Asia/Kolkata]")
         assertTrue(coachingAllowed(morning, 0))

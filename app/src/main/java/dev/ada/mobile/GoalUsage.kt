@@ -33,5 +33,17 @@ internal fun selectedForegroundMillis(
     return total
 }
 
+internal fun appForegroundSeconds(
+    transitions: List<GoalUsageEvent>,
+    resets: List<GoalUsageEvent>,
+    start: Long,
+    end: Long,
+): Long = selectedForegroundMillis(
+    (transitions + resets).sortedWith(compareBy<GoalUsageEvent> { it.time }
+        .thenBy { it.transition == UsageTransition.RESET }).asSequence(),
+    start,
+    end,
+) / 1_000
+
 internal fun coachingAllowed(now: java.time.ZonedDateTime, snoozedUntil: Long): Boolean =
     now.hour in 8..21 && now.toInstant().toEpochMilli() >= snoozedUntil

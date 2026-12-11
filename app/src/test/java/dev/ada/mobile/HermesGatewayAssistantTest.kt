@@ -597,6 +597,49 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
+    fun appUsageReachesTheAgentAfterConsentAndTheReplyAppearsInChat() {
+        val fixtureReport = """[{"app":"Fixture Clock","foregroundSeconds":120}]"""
+        var reads = 0
+        withGatewayClient(upgrades = 1, gateway = { sessions -> TestGateway(false, sessions) }) { client, server ->
+            withChatModel(client, server, readAppUsage = { reads++; fixtureReport }) { chat ->
+                chat.editDraft("my mobile usage")
+                chat.send { error("Unexpected local call") }
+                assertTrue(chat.state.value.usageShareRequested)
+                assertEquals(0, reads)
+                assertEquals(0, server.requestCount)
+                chat.dismissUsageShare()
+                chat.confirmUsageShare()
+                assertEquals(0, reads)
+
+                chat.send { error("Unexpected local call") }
+                chat.confirmUsageShare()
+                val result = chat.state.first { !it.sending }
+                assertEquals(1, reads)
+                assertEquals("my mobile usage", result.messages.first().text)
+                assertTrue(result.messages.last().text.contains(fixtureReport))
+                assertEquals(Role.ASSISTANT, result.messages.last().role)
+                assertNull(result.error)
+            }
+        }
+    }
+
+    @Test
+    fun unavailableAppUsageKeepsTheDraftAndDoesNotContactTheAgent() {
+        withGatewayClient(upgrades = 0, gateway = { sessions -> TestGateway(false, sessions) }) { client, server ->
+            withChatModel(client, server) { chat ->
+                chat.editDraft("my mobile usage")
+                chat.send { error("Unexpected local call") }
+                chat.confirmUsageShare()
+                val result = chat.state.first { !it.sending }
+                assertEquals("my mobile usage", result.draft)
+                assertTrue(result.messages.isEmpty())
+                assertTrue(result.error.orEmpty().contains("Usage Access"))
+                assertEquals(0, server.requestCount)
+            }
+        }
+    }
+
+    @Test
     fun keepsTheOriginalFailureVisibleWhenNoProbeCanVerifyItsModel() {
         val fixture = ModelGatewayFixture(
             chatFailure = "model_not_found",
@@ -846,7 +889,12 @@ class HermesGatewayAssistantTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun withChatModel(client: OkHttpClient, server: MockWebServer, test: suspend (ChatViewModel) -> Unit) {
+    private fun withChatModel(
+        client: OkHttpClient,
+        server: MockWebServer,
+        readAppUsage: suspend () -> String? = { null },
+        test: suspend (ChatViewModel) -> Unit,
+    ) {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
@@ -855,7 +903,7 @@ class HermesGatewayAssistantTest {
                         val store = ChatViewModelTest.MemoryStore()
                         store.save(HermesCredentials(server.url("/").toString(), "test-token"))
                         val models = ViewModelStore()
-                        val chat = ChatViewModel(store, ChatViewModelTest.MemorySessions(), client)
+                        val chat = ChatViewModel(store, ChatViewModelTest.MemorySessions(), client, readAppUsage)
                         models.put("fixture-chat", chat)
                         try {
                             withTimeout(3_000) { test(chat) }
