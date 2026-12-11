@@ -1,9 +1,12 @@
 package dev.ada.mobile
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
                     AndroidHermesCredentialStore(applicationContext),
                     AndroidChatSessionStore(applicationContext),
                     readAppUsage = usage::today,
+                    hasUsageAccess = usage::hasUsageAccess,
                 ) {
                     when {
                         !NotificationEnrollment.available(applicationContext) -> AdaCallReadiness.UNAVAILABLE
@@ -190,6 +194,36 @@ private fun AdaScreen(
             destination != AdaDestination.CHAT -> navigate(AdaDestination.CHAT)
             else -> chat.closeProfileTranscript()
         }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { chat.refreshUsageAccess() }
+
+    if (state.usageAccessRequested) {
+        val context = LocalContext.current
+        var settingsUnavailable by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = chat::dismissUsageShare,
+            title = { Text("Allow Usage Access for Ada") },
+            text = {
+                Text(if (settingsUnavailable) {
+                    "Open Android Settings and search for Usage Access. Select Ada, turn on Permit usage access, then return here."
+                } else {
+                    "Android requires Usage Access to read time spent in apps. In Settings, select Ada, turn on Permit usage access, then return here."
+                })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    } catch (_: ActivityNotFoundException) {
+                        settingsUnavailable = true
+                    } catch (_: SecurityException) {
+                        settingsUnavailable = true
+                    }
+                }) { Text("Open Usage Access") }
+            },
+            dismissButton = { TextButton(onClick = chat::dismissUsageShare) { Text("Cancel") } },
+        )
     }
 
     if (state.usageShareRequested) {

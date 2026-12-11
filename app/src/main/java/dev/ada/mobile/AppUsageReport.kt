@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val appUsageRequest = Regex(
-    """(?:(?:show|tell) me )?(?:my )?(?:mobile usage|phone usage|(?:(?:all )?app usage)|screen time)(?: today)?[?.!]*""",
+    """(?:(?:show|tell) me )?(?:my )?(?:(?:(?:mobile|phone) (?:apps? )?|(?:all )?apps? )usage|screen time)(?: today)?[?.!]*""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -21,8 +21,10 @@ internal fun isAppUsageRequest(text: String): Boolean = appUsageRequest.matches(
 internal class AppUsageReport(context: Context) {
     private val app = context.applicationContext
 
+    fun hasUsageAccess(): Boolean = GoalsStore(app).hasUsageAccess()
+
     suspend fun today(): String? = withContext(Dispatchers.IO) {
-        if (!GoalsStore(app).hasUsageAccess() || !app.getSystemService(UserManager::class.java).isUserUnlocked) {
+        if (!hasUsageAccess() || !app.getSystemService(UserManager::class.java).isUserUnlocked) {
             return@withContext null
         }
         val now = System.currentTimeMillis()

@@ -22,6 +22,7 @@ internal data class ChatState(
     val messages: List<Message> = emptyList(),
     val draft: String = "",
     val sending: Boolean = false,
+    val usageAccessRequested: Boolean = false,
     val usageShareRequested: Boolean = false,
     val replyAccepted: Boolean = false,
     val error: String? = null,
@@ -75,6 +76,7 @@ internal class ChatViewModel(
     private val sessions: ChatSessionStore,
     private val gatewayClient: OkHttpClient = HermesGatewayAssistant.defaultClient,
     private val readAppUsage: suspend () -> String? = { null },
+    private val hasUsageAccess: () -> Boolean = { true },
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
@@ -100,7 +102,7 @@ internal class ChatViewModel(
 
     fun editDraft(text: String) {
         if (state.value.sending) return
-        mutableState.value = mutableState.value.copy(draft = text, usageShareRequested = false)
+        mutableState.value = mutableState.value.copy(draft = text, usageAccessRequested = false, usageShareRequested = false)
     }
 
     fun canManageModels(): Boolean = assistant is HermesGatewayAssistant
@@ -298,6 +300,8 @@ internal class ChatViewModel(
             selectedSession = session?.summary,
             messages = session?.messages.orEmpty(),
             draft = session?.pendingDraft.orEmpty(),
+            usageAccessRequested = false,
+            usageShareRequested = false,
             notificationRequest = null,
             chatModelNotice = null,
             modelSettings = ModelSettings(),
@@ -571,7 +575,13 @@ internal class ChatViewModel(
     fun send(onCallDemo: (String) -> Unit) = send(onCallDemo, shareUsage = false)
 
     fun dismissUsageShare() {
-        mutableState.value = state.value.copy(usageShareRequested = false)
+        mutableState.value = state.value.copy(usageAccessRequested = false, usageShareRequested = false)
+    }
+
+    fun refreshUsageAccess() {
+        if (!state.value.usageAccessRequested || !hasUsageAccess()) return
+        dismissUsageShare()
+        send {}
     }
 
     fun confirmUsageShare() {
@@ -593,11 +603,15 @@ internal class ChatViewModel(
             onCallDemo(demo)
             return
         }
+        val wantsUsage = isAppUsageRequest(text)
+        if (wantsUsage && !hasUsageAccess()) {
+            mutableState.value = current.copy(usageAccessRequested = true, error = null)
+            return
+        }
         if (activeAssistant == null) {
             mutableState.value = current.copy(error = "Set up a connection in Settings to send a message.")
             return
         }
-        val wantsUsage = isAppUsageRequest(text)
         if (wantsUsage && !shareUsage) {
             mutableState.value = current.copy(usageShareRequested = true, error = null)
             return
@@ -645,12 +659,14 @@ internal class ChatViewModel(
             try {
                 val usage = if (wantsUsage) readAppUsage() else null
                 if (wantsUsage && usage == null) {
+                    val needsAccess = !hasUsageAccess()
                     mutableState.value = state.value.copy(
                         messages = current.messages,
                         draft = current.draft,
                         sending = false,
                         connection = current.connection,
-                        error = "App usage is unavailable. Check Android Settings → Usage Access for Ada and try again.",
+                        usageAccessRequested = needsAccess,
+                        error = if (needsAccess) null else "Ada couldn’t read app usage from Android. Try again.",
                     )
                     return@launch
                 }

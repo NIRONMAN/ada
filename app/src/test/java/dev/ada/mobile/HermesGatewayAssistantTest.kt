@@ -597,13 +597,27 @@ class HermesGatewayAssistantTest {
     }
 
     @Test
-    fun appUsageReachesTheAgentAfterConsentAndTheReplyAppearsInChat() {
+    fun appUsageReachesTheAgentAfterPermissionAndConsentAndTheReplyAppearsInChat() {
         val fixtureReport = """[{"app":"Fixture Clock","foregroundSeconds":120}]"""
         var reads = 0
+        var access = false
         withGatewayClient(upgrades = 1, gateway = { sessions -> TestGateway(false, sessions) }) { client, server ->
-            withChatModel(client, server, readAppUsage = { reads++; fixtureReport }) { chat ->
-                chat.editDraft("my mobile usage")
+            withChatModel(client, server, readAppUsage = { reads++; fixtureReport }, hasUsageAccess = { access }) { chat ->
+                chat.editDraft("tell me my mobile apps usage")
                 chat.send { error("Unexpected local call") }
+                assertTrue(chat.state.value.usageAccessRequested)
+                chat.refreshUsageAccess()
+                assertTrue(chat.state.value.usageAccessRequested)
+                assertFalse(chat.state.value.usageShareRequested)
+                chat.dismissUsageShare()
+                access = true
+                chat.refreshUsageAccess()
+                assertFalse(chat.state.value.usageShareRequested)
+                access = false
+                chat.send {}
+                access = true
+                chat.refreshUsageAccess()
+                assertFalse(chat.state.value.usageAccessRequested)
                 assertTrue(chat.state.value.usageShareRequested)
                 assertEquals(0, reads)
                 assertEquals(0, server.requestCount)
@@ -615,7 +629,7 @@ class HermesGatewayAssistantTest {
                 chat.confirmUsageShare()
                 val result = chat.state.first { !it.sending }
                 assertEquals(1, reads)
-                assertEquals("my mobile usage", result.messages.first().text)
+                assertEquals("tell me my mobile apps usage", result.messages.first().text)
                 assertTrue(result.messages.last().text.contains(fixtureReport))
                 assertEquals(Role.ASSISTANT, result.messages.last().role)
                 assertNull(result.error)
@@ -633,7 +647,8 @@ class HermesGatewayAssistantTest {
                 val result = chat.state.first { !it.sending }
                 assertEquals("my mobile usage", result.draft)
                 assertTrue(result.messages.isEmpty())
-                assertTrue(result.error.orEmpty().contains("Usage Access"))
+                assertTrue(result.error.orEmpty().contains("couldn’t read app usage"))
+                assertFalse(result.usageAccessRequested)
                 assertEquals(0, server.requestCount)
             }
         }
@@ -893,6 +908,7 @@ class HermesGatewayAssistantTest {
         client: OkHttpClient,
         server: MockWebServer,
         readAppUsage: suspend () -> String? = { null },
+        hasUsageAccess: () -> Boolean = { true },
         test: suspend (ChatViewModel) -> Unit,
     ) {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
@@ -903,7 +919,7 @@ class HermesGatewayAssistantTest {
                         val store = ChatViewModelTest.MemoryStore()
                         store.save(HermesCredentials(server.url("/").toString(), "test-token"))
                         val models = ViewModelStore()
-                        val chat = ChatViewModel(store, ChatViewModelTest.MemorySessions(), client, readAppUsage)
+                        val chat = ChatViewModel(store, ChatViewModelTest.MemorySessions(), client, readAppUsage, hasUsageAccess)
                         models.put("fixture-chat", chat)
                         try {
                             withTimeout(3_000) { test(chat) }
