@@ -71,8 +71,8 @@ internal fun parseHermesModels(result: JSONObject): HermesModels {
 internal enum class HermesModelFailure(val reason: String, val chatMessage: String) {
     RATE_LIMIT("reported a rate or usage limit", "The model provider hit its rate or usage limit. Try again later."),
     BILLING("reported a billing or quota issue", "The model provider reported a billing issue. Your message did not receive a reply."),
-    UNAVAILABLE("is unavailable", "Hermes reported that the model or provider is unavailable."),
-    AUTH("requires provider authentication", "Hermes could not authenticate with the model provider.");
+    UNAVAILABLE("is unavailable", "The server reported that the model or provider is unavailable."),
+    AUTH("requires provider authentication", "The server could not authenticate with the model provider.");
 
     companion object {
         fun from(payload: JSONObject): HermesModelFailure? {

@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -71,9 +72,11 @@ internal fun ChatDrawer(
                     Icon(painterResource(R.drawable.ic_close), contentDescription = "Close menu")
                 }
             }
-            NavigationDrawerItem(label = { Text("Chat") }, selected = destination == AdaDestination.CHAT, onClick = onChat)
-            NavigationDrawerItem(label = { Text("Goals") }, selected = destination == AdaDestination.GOALS, onClick = onGoals)
-            NavigationDrawerItem(label = { Text("Settings") }, selected = destination == AdaDestination.SETTINGS, onClick = onSettings)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DrawerDestination("Chat", destination == AdaDestination.CHAT, onChat)
+                DrawerDestination("Goals", destination == AdaDestination.GOALS, onGoals)
+                DrawerDestination("Settings", destination == AdaDestination.SETTINGS, onSettings)
+            }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             if (state.endpoint != null) {
                 Row(
@@ -81,7 +84,7 @@ internal fun ChatDrawer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(!showProfile, { showProfile = false }, { Text("On this phone") })
-                    FilterChip(showProfile, { showProfile = true }, { Text("Hermes profile") })
+                    FilterChip(showProfile, { showProfile = true }, { Text("On server") })
                 }
             }
         }
@@ -103,19 +106,14 @@ internal fun ChatDrawer(
                         Text("New chat")
                     }
                 }
-                Text(
-                    "Saved on this phone for this connection.",
-                    Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
             if (sessions.isNotEmpty() || state.historyQuery.isNotEmpty()) {
                 item(key = "search") {
                     OutlinedTextField(
                         value = state.historyQuery,
                         onValueChange = { error = null; onSearch(it) },
-                        label = { Text("Search chat titles") },
+                        label = { Text("Search chats") },
+                        shape = MaterialTheme.shapes.large,
                         trailingIcon = if (state.historyQuery.isEmpty()) null else {
                             {
                                 IconButton(onClick = { error = null; onSearch("") }) {
@@ -131,7 +129,7 @@ internal fun ChatDrawer(
             val message = state.historyError ?: error ?: when {
                 sessions.isNotEmpty() -> null
                 state.historyQuery.isNotBlank() -> "No chats match your search."
-                state.endpoint == null -> "Connect an assistant to start saving chats."
+                state.endpoint == null -> "Set up your connection to start saving chats."
                 else -> "Your conversations will appear here."
             }
             if (message != null) {
@@ -186,7 +184,7 @@ internal fun ChatDrawer(
         AlertDialog(
             onDismissRequest = { deleteId = null },
             title = { Text("Delete chat from this phone?") },
-            text = { Text("Ada will remove “${session.title}” from this phone. Hermes may still have a copy.") },
+            text = { Text("Ada will remove “${session.title}” from this phone. A copy may still be on the server.") },
             confirmButton = {
                 TextButton(onClick = {
                     if (!onDelete(session.id)) error = "Could not delete that chat."
@@ -195,6 +193,23 @@ internal fun ChatDrawer(
             },
             dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun RowScope.DrawerDestination(label: String, active: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.weight(1f).semantics { selected = active },
+    ) {
+        Box(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -210,7 +225,7 @@ private fun ChatHistoryRow(
     var menu by remember { mutableStateOf(false) }
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(
@@ -218,10 +233,13 @@ private fun ChatHistoryRow(
                 enabled = enabled,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = isSelected },
             ) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text(session.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text("Ada", style = MaterialTheme.typography.labelMedium)
-                }
+                Text(
+                    session.title,
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Box {
                 IconButton(enabled = enabled, onClick = { menu = true }) {
@@ -249,7 +267,7 @@ private fun LazyListScope.profileHistoryItems(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Profile chats",
+                "Server chats",
                 Modifier.weight(1f).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -258,11 +276,11 @@ private fun LazyListScope.profileHistoryItems(
             }
         }
         val status = when {
-            history.loading -> "Loading profile chats…"
-            history.unsupported -> "This Hermes gateway doesn’t support profile history."
+            history.loading -> "Loading server chats…"
+            history.unsupported -> "This connection doesn’t support server chat history."
             history.error != null -> history.error
             history.loaded && history.chats.isEmpty() && history.nextCursor == null ->
-                "No other chats on this Hermes profile."
+                "No other chats on this server."
             else -> null
         }
         if (status != null) {
@@ -282,17 +300,12 @@ private fun LazyListScope.profileHistoryItems(
         ) {
             Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    chat.source,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
     if (history.nextCursor != null && !history.unsupported) {
         item(key = "profile-next") {
-            TextButton(onClick = onMore, enabled = !history.loading) { Text("Load older profile chats") }
+            TextButton(onClick = onMore, enabled = !history.loading) { Text("Load older chats") }
         }
     }
 }

@@ -27,7 +27,7 @@ internal fun ProfileChatView(
         ) {
             TextButton(onClick = onClose) { Text("Back to Ada") }
             Text(
-                "${transcript.chat.source} · Read-only",
+                "Read-only",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -43,26 +43,13 @@ internal fun ProfileChatView(
                 transcript.messages.asReversed(),
                 key = { index, _ -> index },
             ) { _, message ->
-                val isUser = message.role == Role.USER
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (isUser) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(
-                            if (isUser) "User" else "Assistant",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
+                MessageBubble(message)
             }
             item(key = "status") {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     val status = when {
                         transcript.loading -> "Loading transcript…"
-                        transcript.unsupported -> "This gateway can’t open Hermes transcripts."
+                        transcript.unsupported -> "This connection doesn’t support server transcripts."
                         transcript.error != null -> transcript.error
                         transcript.messages.isEmpty() && transcript.nextCursor == null -> "This chat has no messages."
                         else -> null

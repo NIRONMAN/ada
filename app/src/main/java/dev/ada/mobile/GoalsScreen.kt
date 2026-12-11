@@ -163,8 +163,8 @@ internal fun GoalsScreen(modifier: Modifier) {
             }
         }
 
-        Text("Hermes coaching", style = MaterialTheme.typography.titleLarge)
-        Text("Share today’s selected-app minutes, progress counts and goal targets with your enrolled Hermes gateway. App names, usage events and your clip stay on this phone. Hermes removes daily summaries older than 14 days when it runs a coaching check. Checks and delivery can be delayed.")
+        Text("Ada coaching", style = MaterialTheme.typography.titleLarge)
+        Text("Share today’s selected-app minutes, progress counts and goal targets with your connected server. App names, usage events and your clip stay on this phone. The server removes daily summaries older than 14 days when it runs a coaching check. Checks and delivery can be delayed.")
         Text("Quiet hours are 10 pm to 8 am on this phone.")
         when (mode) {
             "share" -> {
@@ -174,27 +174,27 @@ internal fun GoalsScreen(modifier: Modifier) {
                     feedback = "Coaching snoozed for one hour."
                 }) { Text("Snooze for one hour") }
             }
-            "delete" -> TextButton(onClick = { sharing.enqueue() }) { Text("Retry Hermes deletion") }
+            "delete" -> TextButton(onClick = { sharing.enqueue() }) { Text("Retry server deletion") }
             else -> Button(enabled = configured, onClick = {
-                feedback = if (sharing.enable()) "Requested sharing with Hermes."
-                    else if (mode == "pause") "Enable Ada notifications on the original Hermes connection to resume."
-                    else "Connect Hermes and enable Ada notifications to share."
-            }) { Text(if (mode == "pause") "Resume sharing with Hermes" else "Share with Hermes") }
+                feedback = if (sharing.enable()) "Requested sharing with your server."
+                    else if (mode == "pause") "Enable Ada notifications on the original connection to resume."
+                    else "Set up your connection and enable Ada notifications to share."
+            }) { Text(if (mode == "pause") "Resume sharing" else "Share with server") }
         }
         when (sharingStatus) {
-            "pending" -> Text("Waiting for Hermes.")
-            "retry" -> Text("Ada couldn’t reach Hermes. It will retry.")
-            "original_connection_needed" -> Text("Reconnect the original Hermes gateway to finish this request.")
+            "pending" -> Text("Waiting for the server.")
+            "retry" -> Text("Ada couldn’t reach the server. It will retry.")
+            "original_connection_needed" -> Text("Reconnect the original server to finish this request.")
             "notifications_needed" -> Text("Enable and enroll Ada notifications to sync coaching.")
             "server_unavailable", "invalid", "stale", "not_registered" ->
-                Text("Hermes couldn’t accept the request. Check its Ada plugin and enrollment.")
-            "shared" -> Text("Hermes received the summary.")
-            "schedule_unavailable" -> Text("Hermes received the summary but couldn’t schedule recaps.")
-            "paused" -> Text("Hermes confirmed the pause.")
-            "deleted" -> Text("Hermes confirmed deletion.")
+                Text("The server couldn’t accept the request. Check that Ada notifications are enabled and supported by this connection.")
+            "shared" -> Text("The server received the summary.")
+            "schedule_unavailable" -> Text("The server received the summary but couldn’t schedule recaps.")
+            "paused" -> Text("The server confirmed the pause.")
+            "deleted" -> Text("The server confirmed deletion.")
         }
         if (mode != null && mode != "delete") {
-            TextButton(onClick = { confirm = "delete" }) { Text("Delete Hermes goal data") }
+            TextButton(onClick = { confirm = "delete" }) { Text("Delete goal data from server") }
         }
         TextButton(onClick = { chooseClip.launch(arrayOf("video/*")) }) {
             Text(if (clip == null) "Choose motivational clip" else "Change motivational clip")
@@ -236,9 +236,9 @@ internal fun GoalsScreen(modifier: Modifier) {
         "delete", "clear" -> {
             val local = confirm == "clear"
             AlertDialog(onDismissRequest = { confirm = null },
-                title = { Text(if (local) "Clear local goal data?" else "Delete Hermes goal data?") },
+                title = { Text(if (local) "Clear local goal data?" else "Delete goal data from server?") },
                 text = { Text(if (local) "This clears goals, check-ins, app selections and clip access, and pauses sharing. Android manages its Usage Access history."
-                    else "Ada stops sharing immediately and asks the original Hermes gateway to delete its goal summaries.") },
+                    else "Ada stops sharing immediately and asks the original server to delete its goal summaries.") },
                 confirmButton = {
                     TextButton(onClick = {
                         if (local) {

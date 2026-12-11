@@ -212,7 +212,7 @@ class HermesGatewayAssistantTest {
             val noCompletion = assertThrows(HermesTurnException::class.java) {
                 runBlocking { assistant.reply(listOf(Message(Role.USER, "disconnect"))) { accepted++ } }
             }
-            assertTrue(checkNotNull(noCompletion.message).contains("Hermes received"))
+            assertTrue(checkNotNull(noCompletion.message).contains("Your message was received"))
             assertEquals(1, accepted)
             assertEquals(2, server.requestCount)
             assertEquals(listOf("session.create", "prompt.submit", "session.resume", "prompt.submit"), methods)
@@ -978,7 +978,8 @@ class HermesGatewayAssistantTest {
                     val admission = "turn-$id"
                     val submittedText = params.getString("text")
                     val identity = "\n\nYou are Ada, the assistant in the Ada Android app. " +
-                        "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name."
+                        "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name. " +
+                        "Answer directly without introducing yourself in routine replies or naming the backend as the assistant."
                     val userText = submittedText.removeSuffix(identity)
                     val reply = when {
                         userText != "What is your name?" -> "Reply to $userText"

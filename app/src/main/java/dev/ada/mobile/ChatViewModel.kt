@@ -183,7 +183,7 @@ internal class ChatViewModel(
                     loading = false,
                     unsupported = failure.isHistoryUnsupported(),
                     error = if (failure.isHistoryUnsupported()) null
-                        else failure.historyError("Couldn’t load Hermes profile chats."),
+                        else failure.historyError("Couldn’t load server chats."),
                 ))
             }
         }
@@ -235,7 +235,7 @@ internal class ChatViewModel(
                     loading = false,
                     unsupported = failure.isHistoryUnsupported(),
                     error = if (failure.isHistoryUnsupported()) null
-                        else failure.historyError("Couldn’t load this Hermes transcript."),
+                        else failure.historyError("Couldn’t load this transcript."),
                 ))
             }
         }
@@ -370,13 +370,13 @@ internal class ChatViewModel(
         }
     }
 
-    fun loadModels(refresh: Boolean = false) = runModelOperation("Loading Hermes models…") { gateway, session, settings ->
+    fun loadModels(refresh: Boolean = false) = runModelOperation("Loading models…") { gateway, session, settings ->
         val catalog = gateway.listModels(session, refresh)
         settings.copy(
             catalog = catalog,
             selected = settings.selected?.takeIf { id -> catalog.models.any { it.id == id } }
                 ?: catalog.currentModel ?: catalog.defaultModel ?: catalog.models.firstOrNull()?.id,
-            status = if (catalog.models.isEmpty()) "Hermes returned no models." else null,
+            status = if (catalog.models.isEmpty()) "This connection returned no models." else null,
             confirmDefault = false,
             chatConfirmation = null,
         )
@@ -398,13 +398,13 @@ internal class ChatViewModel(
         if (gateway.setDefaultModel(model, settings.confirmDefault)) {
             settings.copy(
                 catalog = settings.catalog?.copy(defaultModel = model),
-                status = "${model.display} is the Hermes default for new chats.",
+                status = "${model.display} is the default for new chats.",
                 confirmDefault = false,
                 chatConfirmation = null,
             )
         } else settings.copy(
             chatConfirmation = null,
-            status = "Hermes flagged this model as potentially expensive. Confirm to set it as the profile default.",
+            status = "The server flagged this model as potentially expensive. Confirm to set it as the profile default.",
             confirmDefault = true,
         )
     }
@@ -420,12 +420,12 @@ internal class ChatViewModel(
                 confirmDefault = false,
             )
             is HermesModelSwitch.Confirmation -> settings.copy(
-                status = "Hermes flagged a cost or context change. Confirm to use this model in this chat.",
+                status = "The server flagged a cost or context change. Confirm to use this model in this chat.",
                 chatConfirmation = result.token,
                 confirmDefault = false,
             )
             HermesModelSwitch.Unconfirmed -> settings.copy(
-                status = "Hermes couldn’t confirm the switch. Refresh models to check the current model.",
+                status = "Ada couldn’t confirm the switch. Refresh models to check the current model.",
                 chatConfirmation = null,
                 confirmDefault = false,
             )
@@ -460,8 +460,8 @@ internal class ChatViewModel(
                 settings.copy(
                     confirmDefault = false,
                     chatConfirmation = null,
-                    status = if (failure is HermesAuthenticationException) "Hermes rejected the saved token."
-                        else "Ada couldn’t complete the model request. Check the gateway and try again.",
+                    status = if (failure is HermesAuthenticationException) "The server rejected the saved token."
+                        else "Ada couldn’t complete the model request. Check the server and try again.",
                 )
             }
             if (assistant === gateway && gatewaySessionId == session && state.value.modelSettings.busy) {
@@ -471,7 +471,7 @@ internal class ChatViewModel(
     }
 
     fun connectHermes(address: String, token: String): String? {
-        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current Hermes request before changing the connection."
+        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current request before changing the connection."
         val endpoint = address.trim()
         val previous = credentials
         val key = token.trim().ifEmpty {
@@ -483,25 +483,25 @@ internal class ChatViewModel(
         val connection = try {
             createAssistant(updated)
         } catch (_: MalformedURLException) {
-            return "Enter a secure gateway URL and API token."
+            return "Enter a secure server URL and API token."
         } catch (_: IllegalArgumentException) {
-            return "Enter a secure gateway URL and API token."
+            return "Enter a secure server URL and API token."
         }
         try {
             store.save(updated)
         } catch (_: Exception) {
-            return "Could not save the Hermes connection on this device."
+            return "Could not save the connection on this device."
         }
         applyConnection(updated, connection)
         return null
     }
 
     fun forgetHermes(): String? {
-        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current Hermes request before removing the connection."
+        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current request before removing the connection."
         try {
             store.clear()
         } catch (_: Exception) {
-            return "Could not remove the saved Hermes connection."
+            return "Could not remove the saved connection."
         }
         applyConnection(null, null)
         return null
@@ -699,7 +699,7 @@ internal class ChatViewModel(
                         HermesConnectionStatus.CONNECTED
                     } else failure.connectionStatus(),
                     error = when (failure) {
-                        is ChatSaveException -> "Ada couldn’t save the Hermes session on this phone. Your message wasn’t sent."
+                        is ChatSaveException -> "Ada couldn’t save this chat on this phone. Your message wasn’t sent."
                         is HermesTurnException -> failure.message
                         is HermesAuthenticationException -> "The API token was rejected. Update it in Settings."
                         else -> "No reply received. Check your connection settings before sending again."

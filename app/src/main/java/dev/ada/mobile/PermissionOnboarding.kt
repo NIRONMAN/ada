@@ -124,11 +124,11 @@ internal fun PermissionOnboarding(
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.headlineLarge,
                     )
-                    Text("Allow these Android permissions to continue. You can set up Hermes and incoming calls in Ada Settings.")
+                    Text("Allow these Android permissions to continue. You can set up your connection and incoming calls in Ada Settings.")
                 }
                 PermissionCard(
                     title = "Notifications",
-                    description = "Let Ada show Hermes updates and incoming call alerts.",
+                    description = "Let Ada show assistant updates and incoming call alerts.",
                     allowed = permissions.notificationsAllowed,
                 ) {
                     when (permissions.notificationAction) {
@@ -165,7 +165,7 @@ internal fun PermissionOnboarding(
                 }
                 PermissionCard(
                     title = "Usage Access",
-                    description = "Select Ada in Android Settings to allow access. Goals measures time only for apps you select. Sharing summaries with Hermes is a separate choice.",
+                    description = "Select Ada in Android Settings to allow access. Goals measures time only for apps you select. Sharing summaries with your connected server is a separate choice.",
                     allowed = permissions.usageAccessAllowed,
                 ) {
                     if (!permissions.usageAccessAllowed) {

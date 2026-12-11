@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -91,7 +91,7 @@ internal fun ActionSuggestions(
     val rowHeight = pillHeight + 4.dp
 
     Box(modifier.onGloballyPositioned { anchorTop = it.positionInWindow().y }) {
-        FilledTonalIconButton(
+        IconButton(
             onClick = { visibility.targetState = !expanded },
             enabled = enabled,
             modifier = Modifier.semantics {

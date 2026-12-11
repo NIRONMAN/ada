@@ -99,7 +99,7 @@ internal class HermesGatewayAssistant(
                 }
             }
         } catch (_: HermesTransportException) {
-            throw HermesTurnException("Ada couldn’t connect to Hermes. Your message wasn’t sent.", gatewayResponded = false)
+            throw HermesTurnException("Ada couldn’t reach the server. Your message wasn’t sent.", gatewayResponded = false)
         }
     }
 
@@ -189,7 +189,7 @@ internal class HermesGatewayAssistant(
                 val snapshot = resumeForMutation(session)
                 val current = snapshot.optJSONObject("info")?.modelId()
                 if (current != null && current != failed && current.provider != "auto") {
-                    return@withControl "Hermes now reports ${current.display} for this chat."
+                    return@withControl "The server now reports ${current.display} for this chat."
                 }
                 val eligible = modelOptions().models.filter {
                     it.id != failed && it.availability == HermesModelAvailability.LISTED
@@ -280,7 +280,7 @@ internal class HermesGatewayAssistant(
             if (info?.optInt("tool_count", -1) != 0 ||
                 info.optJSONObject("launch_request")?.optBoolean("safe_mode") != true
             ) {
-                return HermesModelTest("Hermes couldn’t confirm an isolated model test.")
+                return HermesModelTest("Ada couldn’t confirm an isolated model test.")
             }
             var usedFallback = false
             prompt(id, "Reply with OK for this model connection test.", timeout = probeTimeout, isProbe = true) {
@@ -289,7 +289,7 @@ internal class HermesGatewayAssistant(
             val actual = rpc("session.info", sessionParams(id), timeout = probeTimeout).modelId()
             return if (actual == model && !usedFallback) {
                 HermesModelTest("${model.display} responded to the test.", verified = true)
-            } else HermesModelTest("Hermes couldn’t verify that ${model.display} answered.")
+            } else HermesModelTest("Ada couldn’t verify that ${model.display} answered.")
         } catch (failure: HermesTurnException) {
             return HermesModelTest("${model.display} ${failure.modelFailure?.reason ?: "didn’t complete the test"}.")
         } finally {
@@ -354,15 +354,15 @@ internal class HermesGatewayAssistant(
                 active.rpc("session.resume", JSONObject().put("session_id", stored).put("omit_messages", true), sessionRpcTimeout)
             }
         } catch (_: HermesRpcRejected) {
-            if (stored == null) throw HermesTurnException("Hermes couldn’t start this chat. Your message wasn’t sent.")
-            throw HermesTurnException("Hermes could not reopen this chat. Its history is still available in Ada.")
+            if (stored == null) throw HermesTurnException("Ada couldn’t start this chat. Your message wasn’t sent.")
+            throw HermesTurnException("Ada couldn’t reopen this chat. Its history is still available in Ada.")
         }
         val saved = result.nonEmptyString("stored_session_id")
             ?: result.nonEmptyString("session_key")
             ?: stored
-            ?: throw HermesTurnException("Hermes did not return a session ID for saving this chat.")
+            ?: throw HermesTurnException("Ada couldn’t save this chat because the server didn’t return a session ID.")
         val liveId = result.nonEmptyString("session_id")
-            ?: throw HermesTurnException("Hermes didn’t return a live chat session. Your message wasn’t sent.")
+            ?: throw HermesTurnException("Ada couldn’t open a live chat session. Your message wasn’t sent.")
         if (saved != stored) onSession(saved)
         active.attachedModel = result.optJSONObject("info")?.modelId()
         active.storedId = saved
@@ -485,7 +485,7 @@ internal class HermesGatewayAssistant(
                         }
                     } ?: throw HermesTransportException("Hermes reply timed out")
                 } catch (_: HermesRpcRejected) {
-                    throw HermesTurnException("Hermes declined this message.")
+                    throw HermesTurnException("The server declined this message.")
                 } catch (_: HermesTransportException) {
                     throw unconfirmedReply(accepted)
                 } catch (_: JSONException) {
@@ -497,8 +497,8 @@ internal class HermesGatewayAssistant(
         }
 
         private fun unconfirmedReply(accepted: Boolean): HermesTurnException {
-            val status = if (accepted) "Hermes received your message, but Ada didn’t get a completed reply."
-                else "Ada couldn’t confirm whether Hermes received your message."
+            val status = if (accepted) "Your message was received, but Ada didn’t get a completed reply."
+                else "Ada couldn’t confirm whether the server received your message."
             return HermesTurnException(
                 "$status Check whether any requested action happened before sending again.",
                 gatewayResponded = false,
@@ -550,7 +550,7 @@ internal class HermesGatewayAssistant(
                     val payload = completed.getJSONObject("payload")
                     if (payload.optString("status") == "interrupted" ||
                         payload.optString("outcome") in setOf("interrupted", "cancelled")
-                    ) throw HermesTurnException("Hermes stopped this turn before completing a reply.")
+                    ) throw HermesTurnException("The reply was interrupted before it finished.")
                     HermesModelFailure.from(payload)?.let { reason ->
                         throw HermesTurnException(
                             reason.chatMessage, modelFailure = reason,
@@ -561,7 +561,7 @@ internal class HermesGatewayAssistant(
                         payload.optString("outcome") in setOf("failed", "interrupted", "cancelled")
                     ) throw HermesTurnException("Your message was received, but no reply could be completed.")
                     return payload.nonEmptyString("text")
-                        ?: throw HermesTurnException("Hermes completed this turn without a reply.")
+                        ?: throw HermesTurnException("Ada didn’t receive a reply.")
                 }
             }
         }

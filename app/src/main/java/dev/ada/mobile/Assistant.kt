@@ -22,7 +22,8 @@ interface Assistant {
 internal class HermesAuthenticationException : IOException("Hermes rejected the API token")
 
 internal const val ADA_IDENTITY = "You are Ada, the assistant in the Ada Android app. " +
-    "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name."
+    "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name. " +
+    "Answer directly without introducing yourself in routine replies or naming the backend as the assistant."
 
 class HermesAssistant(private val endpoint: URL, private val token: String) : Assistant {
     init {

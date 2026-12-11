@@ -40,14 +40,14 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
         return
     }
     val message = localStatus ?: when (status) {
-        "registered" -> if (canReceive) "Hermes notifications enabled." else "Allow notifications in Android Settings to receive updates."
-        "pending" -> "Registering with Hermes Agent. Ada will retry if the server is unreachable."
+        "registered" -> if (canReceive) "Ada notifications enabled." else "Allow notifications in Android Settings to receive updates."
+        "pending" -> "Registering this phone for notifications. Ada will retry if the server is unreachable."
         "disabling" -> "Removing this phone’s registration."
         "disabled" -> "Notifications disabled."
         "permission_needed" -> "Allow notifications in Android Settings to finish registration."
-        "connection_changed" -> "The Hermes connection changed. Enable notifications again for this connection."
+        "connection_changed" -> "The server connection changed. Enable notifications again for this connection."
         "not_registered" -> "This phone is no longer registered. Enable notifications again."
-        "server_unavailable", "invalid_registration" -> "Hermes Agent could not register this phone."
+        "server_unavailable", "invalid_registration" -> "The server could not register this phone."
         else -> null
     }
     if (message != null) {
@@ -57,7 +57,7 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
         OutlinedButton(onClick = { localStatus = null; enrollment.disable() }) { Text("Disable notifications") }
     } else if (status != "disabling" && notificationsAllowed) {
         OutlinedButton(onClick = {
-            localStatus = if (enrollment.enable()) null else "Connect to the Hermes Agent gateway first."
+            localStatus = if (enrollment.enable()) null else "Set up your connection in Settings first."
         }) { Text("Enable notifications") }
     }
 }
@@ -73,7 +73,7 @@ internal fun CallSettings(onCallDemo: (String) -> Unit) {
         fullScreen = alerts.fullScreenAllowed()
         channelNeedsAttention = alerts.callChannelNeedsAttention()
     }
-    Text("Let Hermes ring this phone for urgent alerts or for updates you leave unopened for ten minutes.")
+    Text("Let Ada ring this phone for urgent alerts or for updates you leave unopened for ten minutes.")
     OutlinedButton(onClick = {
         alerts.setCallsEnabled(!enabled)
         enabled = alerts.callsEnabled()

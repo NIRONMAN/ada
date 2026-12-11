@@ -239,10 +239,12 @@ private fun AdaScreen(
             topBar = {
                 AdaHeader(
                     title = when (destination) {
-                        AdaDestination.CHAT -> state.profileTranscript?.chat?.title ?: state.selectedSession?.title ?: "Ada"
+                        AdaDestination.CHAT -> "Ada"
                         AdaDestination.GOALS -> "Goals"
                         AdaDestination.SETTINGS -> "Settings"
                     },
+                    chatTitle = (state.profileTranscript?.chat?.title ?: state.selectedSession?.title)
+                        ?.takeIf { destination == AdaDestination.CHAT },
                     connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
                     onMenu = {
                         focus.clearFocus()
@@ -301,7 +303,12 @@ private fun AdaScreen(
 }
 
 @Composable
-private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu: () -> Unit) {
+private fun AdaHeader(
+    title: String,
+    chatTitle: String?,
+    connection: HermesConnectionStatus?,
+    onMenu: () -> Unit,
+) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -323,8 +330,17 @@ private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (connection != null) {
-                            HermesConnectionLabel(connection)
+                        if (chatTitle != null) {
+                            Text(
+                                chatTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (connection != null && connection != HermesConnectionStatus.CONNECTED) {
+                            ConnectionLabel(connection)
                         }
                     }
                 }
@@ -335,14 +351,14 @@ private fun AdaHeader(title: String, connection: HermesConnectionStatus?, onMenu
 }
 
 @Composable
-private fun HermesConnectionLabel(status: HermesConnectionStatus) {
+private fun ConnectionLabel(status: HermesConnectionStatus) {
     Text(
         when (status) {
-            HermesConnectionStatus.NOT_CONFIGURED -> "Connect an assistant"
+            HermesConnectionStatus.NOT_CONFIGURED -> "Connection needed"
             HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
-            HermesConnectionStatus.CHECKING -> "Connecting to Hermes…"
-            HermesConnectionStatus.CONNECTED -> "Connected to Hermes"
-            HermesConnectionStatus.TOKEN_REJECTED -> "Hermes token rejected"
+            HermesConnectionStatus.CHECKING -> "Connecting…"
+            HermesConnectionStatus.CONNECTED -> "Connected"
+            HermesConnectionStatus.TOKEN_REJECTED -> "API token rejected"
         },
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.labelMedium,
@@ -399,7 +415,7 @@ private fun ChatScreen(
                     if (state.endpoint == null) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Connect Hermes to start chatting. You can also try an incoming call on this phone.",
+                            "Set up your connection to chat with Ada. You can also try an incoming call on this phone.",
                             modifier = Modifier.widthIn(max = 300.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -407,7 +423,7 @@ private fun ChatScreen(
                         )
                         Spacer(Modifier.height(20.dp))
                         Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Connect Hermes")
+                            Text("Set up connection")
                         }
                     }
                 }
@@ -475,7 +491,7 @@ private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: 
         modifier = modifier,
         reverseLayout = true,
         contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
     ) {
         items(count = itemCount, key = { itemCount - 1 - it }) { position ->
             val index = itemCount - 1 - position
@@ -516,15 +532,15 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
     val enabled = !state.sending && !state.modelSettings.busy
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
         border = BorderStroke(
             1.dp,
             if (state.draft.isBlank()) MaterialTheme.colorScheme.outlineVariant
             else MaterialTheme.colorScheme.outline,
         ),
     ) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
             ActionSuggestions(
                 enabled = !state.sending,
                 onSelect = { prompt ->
@@ -536,7 +552,7 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
                 value = state.draft,
                 onValueChange = onEdit,
                 modifier = Modifier.weight(1f).semantics { contentDescription = "Message" },
-                placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Type a message") },
+                placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Message Ada") },
                 enabled = enabled,
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -563,7 +579,7 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
 }
 
 @Composable
-private fun MessageBubble(message: Message) {
+internal fun MessageBubble(message: Message) {
     val fromUser = message.role == Role.USER
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -571,15 +587,9 @@ private fun MessageBubble(message: Message) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (fromUser) {
-            Text(
-                "You",
-                modifier = Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             BoxWithConstraints {
                 Surface(
-                    modifier = Modifier.widthIn(max = minOf(500.dp, maxWidth * 0.84f)),
+                    modifier = Modifier.widthIn(max = minOf(500.dp, maxWidth * 0.82f)),
                     shape = RoundedCornerShape(
                         topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp,
                     ),
@@ -587,13 +597,22 @@ private fun MessageBubble(message: Message) {
                 ) {
                     Text(
                         message.text,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
         } else {
-            Text(message.text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AdaMark(24.dp)
+                    Text("Ada", style = MaterialTheme.typography.titleSmall)
+                }
+                Text(message.text, style = MaterialTheme.typography.bodyLarge)
+            }
         }
     }
 }
@@ -670,8 +689,8 @@ private fun AdaSettings(
                 }
             }
         }
-        SettingsCard("Hermes connection") {
-            HermesConnectionLabel(connection)
+        SettingsCard("Connection") {
+            ConnectionLabel(connection)
             Text(
                 "Ada saves your connection securely on this device.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -682,8 +701,8 @@ private fun AdaSettings(
                 onValueChange = { endpoint = it; error = null },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                label = { Text("Hermes gateway URL") },
-                placeholder = { Text("wss://hermes.example.com") },
+                label = { Text("Server URL") },
+                placeholder = { Text("wss://assistant.example.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 singleLine = true,
             )
@@ -771,7 +790,7 @@ private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
         if (!state.sending && settings.catalog == null && settings.status == null) chat.loadModels()
     }
 
-    SettingsCard("Hermes models") {
+    SettingsCard("Models") {
         catalog?.defaultModel?.let { Text("Default for new chats: ${it.display}") }
         catalog?.currentModel?.let { Text("Current in this chat: ${it.display}") }
         if (catalog?.models?.isNotEmpty() == true) {
@@ -809,7 +828,7 @@ private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
     if (showModels && catalog != null) {
         AlertDialog(
             onDismissRequest = { showModels = false },
-            title = { Text("Choose a Hermes model") },
+            title = { Text("Choose a model") },
             text = {
                 LazyColumn(Modifier.heightIn(max = 480.dp)) {
                     items(catalog.models) { model ->
@@ -847,7 +866,7 @@ private fun SavedTokenDialog(token: String, onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                val clip = ClipData.newPlainText("Hermes API token", token)
+                val clip = ClipData.newPlainText("Ada API token", token)
                 clip.description.extras = PersistableBundle().apply {
                     putBoolean("android.content.extra.IS_SENSITIVE", true)
                 }
