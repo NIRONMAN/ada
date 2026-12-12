@@ -3,6 +3,13 @@ package dev.ada.mobile
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.provider.Settings
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +64,7 @@ internal fun GoalsScreen(modifier: Modifier) {
     var days by remember { mutableStateOf(emptyList<GoalDay>()) }
     var usageAllowed by remember { mutableStateOf(false) }
     var configured by remember { mutableStateOf(store.configured) }
+    var editing by remember { mutableStateOf(!configured) }
     var recap by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
@@ -104,50 +112,85 @@ internal fun GoalsScreen(modifier: Modifier) {
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsCard("Screen time") {
-            Text("Set a daily limit for the apps you choose. Ada reads their foreground time through Android Usage Access.")
-            Text(if (today?.usageMinutes == null) "Selected-app time unavailable today."
-                else "${today.usageMinutes} min today · ${store.limit} min limit")
-            if ((today?.usageMinutes ?: 0) >= store.limit) {
-                Text("Daily screen-time limit reached.")
+        if (configured) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (editing) "Edit goals" else "Today", Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineMedium)
+                TextButton(onClick = {
+                    if (editing) {
+                        limit = store.limit.toString()
+                        target = store.target.toString()
+                        selected = store.selectedApps
+                    }
+                    editing = !editing
+                }) { Text(if (editing) "Cancel" else "Edit goals") }
             }
-            if (!usageAllowed) {
-                Text("Usage Access is off. You can restore it in Android Settings.")
+        }
+        SettingsCard("Screen time", R.drawable.ic_clock) {
+            val used = today?.usageMinutes
+            when {
+                today == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                !usageAllowed -> {
+                    Text("Usage Access is off. Allow access to measure time in selected apps.")
+                    OutlinedButton(onClick = {
+                        if (!context.openAdaPermissionSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS)) {
+                            feedback = "Open Android Settings and search for Usage Access."
+                        }
+                    }) { Text("Open Usage Access") }
+                }
+                store.selectedApps.isEmpty() -> Text("Choose apps and save your goals to track daily screen time.")
+                used == null -> Text("No screen time data available today.")
+                else -> {
+                    GoalProgress(used, store.limit, "min today")
+                    if (used >= store.limit) Text("Daily screen-time limit reached.")
+                }
             }
-            OutlinedTextField(limit, { limit = it.take(3) }, label = { Text("Daily limit in minutes") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            TextButton(onClick = { confirm = "apps" }) { Text("Choose apps (${selected.size})") }
+            if (editing) {
+                OutlinedTextField(limit, { limit = it.take(3) }, label = { Text("Daily limit in minutes") },
+                    modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+                    isError = minutes !in 1..720,
+                    supportingText = if (minutes !in 1..720) {{ Text("Enter 1 to 720 minutes.") }} else null,
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                TextButton(onClick = { confirm = "apps" }) { Text("Choose apps (${selected.size})") }
+            }
         }
 
-        SettingsCard("Job applications") {
-            Text("Record each application you submit. App usage is measured separately.")
-            OutlinedTextField(target, { target = it.take(2) }, label = { Text("Daily application target") },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            Button(enabled = hasChanges && minutes in 1..720 && applications in 1..20, onClick = {
-                store.saveSettings(selected, checkNotNull(minutes), checkNotNull(applications))
-                configured = true
-                sharing.enqueue()
-                refresh++
-                feedback = "Goals saved."
-            }) { Text("Save goals") }
-            if (configured) {
-                Text("${today?.applications ?: 0} of ${store.target} applications logged today")
+        SettingsCard("Job applications", R.drawable.ic_goals) {
+            if (configured && today != null) {
+                GoalProgress(today.applications, store.target, "logged today")
+            } else Text("Log each application you submit to track your progress.")
+            if (editing) {
+                OutlinedTextField(target, { target = it.take(2) }, label = { Text("Daily application target") },
+                    modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+                    isError = applications !in 1..20,
+                    supportingText = if (applications !in 1..20) {{ Text("Enter a target from 1 to 20.") }} else null,
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = hasChanges && minutes in 1..720 && applications in 1..20, onClick = {
+                    store.saveSettings(selected, checkNotNull(minutes), checkNotNull(applications))
+                    configured = true
+                    editing = false
+                    sharing.enqueue()
+                    refresh++
+                    feedback = "Goals saved."
+                }) { Text("Save goals") }
+            }
+            if (!editing && today != null) {
                 Row {
                     Button(onClick = {
                         store.logApplication()
                         sharing.enqueue()
                         refresh++
                     }) { Text("Log application") }
-                    TextButton(enabled = (today?.applications ?: 0) > 0, onClick = {
+                    TextButton(enabled = today.applications > 0, onClick = {
                         store.undoApplication()
                         sharing.enqueue()
                         refresh++
-                    }) { Text("Undo check-in") }
+                    }) { Text("Undo") }
                 }
             }
         }
 
-        SettingsCard("Recap") {
+        SettingsCard("Recap", R.drawable.ic_chart) {
             TextButton(onClick = { recap = !recap; refresh++ }) {
                 Text(if (recap) "Hide last 7 days" else "Show last 7 days")
             }
@@ -163,52 +206,64 @@ internal fun GoalsScreen(modifier: Modifier) {
             }
         }
 
-        Text("Ada coaching", style = MaterialTheme.typography.titleLarge)
-        Text("Share today’s selected-app minutes, progress counts and goal targets with your connected server. App names, usage events and your clip stay on this phone. The server removes daily summaries older than 14 days when it runs a coaching check. Checks and delivery can be delayed.")
-        Text("Quiet hours are 10 pm to 8 am on this phone.")
-        when (mode) {
-            "share" -> {
-                TextButton(onClick = { sharing.stop(delete = false) }) { Text("Pause sharing") }
-                TextButton(onClick = {
-                    sharing.snooze()
-                    feedback = "Coaching snoozed for one hour."
-                }) { Text("Snooze for one hour") }
+        SettingsCard("Ada coaching", R.drawable.ic_chat) {
+            Text("Share daily minutes, check-ins and targets with your server. App names, usage events and your clip stay on this phone.")
+            Text("Coaching checks remove summaries older than 14 days. Checks and delivery can be delayed.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Quiet hours are 10 pm to 8 am on this phone.")
+            when (mode) {
+                "share" -> {
+                    TextButton(onClick = { sharing.stop(delete = false) }) { Text("Pause sharing") }
+                    TextButton(onClick = {
+                        sharing.snooze()
+                        feedback = "Coaching snoozed for one hour."
+                    }) { Text("Snooze for one hour") }
+                }
+                "delete" -> TextButton(onClick = { sharing.enqueue() }) { Text("Retry server deletion") }
+                else -> Button(enabled = configured, onClick = {
+                    feedback = if (sharing.enable()) "Requested sharing with your server."
+                        else if (mode == "pause") "Enable Ada notifications on the original connection to resume."
+                        else "Set up your connection and enable Ada notifications to share."
+                }) { Text(if (mode == "pause") "Resume sharing" else "Share with server") }
             }
-            "delete" -> TextButton(onClick = { sharing.enqueue() }) { Text("Retry server deletion") }
-            else -> Button(enabled = configured, onClick = {
-                feedback = if (sharing.enable()) "Requested sharing with your server."
-                    else if (mode == "pause") "Enable Ada notifications on the original connection to resume."
-                    else "Set up your connection and enable Ada notifications to share."
-            }) { Text(if (mode == "pause") "Resume sharing" else "Share with server") }
+            when (sharingStatus) {
+                "pending" -> Text("Waiting for the server.")
+                "retry" -> Text("Ada couldn’t reach the server. It will retry.")
+                "original_connection_needed" -> Text("Reconnect the original server to finish this request.")
+                "notifications_needed" -> Text("Enable and enroll Ada notifications to sync coaching.")
+                "server_unavailable", "invalid", "stale", "not_registered" ->
+                    Text("The server couldn’t accept the request. Check that Ada notifications are enabled and supported by this connection.")
+                "shared" -> Text("The server received the summary.")
+                "schedule_unavailable" -> Text("The server received the summary but couldn’t schedule recaps.")
+                "paused" -> Text("The server confirmed the pause.")
+                "deleted" -> Text("The server confirmed deletion.")
+            }
+            if (mode != null && mode != "delete") {
+                TextButton(onClick = { confirm = "delete" }) { Text("Delete goal data from server") }
+            }
         }
-        when (sharingStatus) {
-            "pending" -> Text("Waiting for the server.")
-            "retry" -> Text("Ada couldn’t reach the server. It will retry.")
-            "original_connection_needed" -> Text("Reconnect the original server to finish this request.")
-            "notifications_needed" -> Text("Enable and enroll Ada notifications to sync coaching.")
-            "server_unavailable", "invalid", "stale", "not_registered" ->
-                Text("The server couldn’t accept the request. Check that Ada notifications are enabled and supported by this connection.")
-            "shared" -> Text("The server received the summary.")
-            "schedule_unavailable" -> Text("The server received the summary but couldn’t schedule recaps.")
-            "paused" -> Text("The server confirmed the pause.")
-            "deleted" -> Text("The server confirmed deletion.")
+        SettingsCard("Motivational clip", R.drawable.ic_clip) {
+            TextButton(onClick = { chooseClip.launch(arrayOf("video/*")) }) {
+                Text(if (clip == null) "Choose motivational clip" else "Change motivational clip")
+            }
+            if (clip != null) {
+                TextButton(onClick = { context.startActivity(Intent(context, GoalClipActivity::class.java)) }) { Text("Play clip") }
+                TextButton(onClick = {
+                    releaseClip(context, clip)
+                    clip = null
+                    store.preferences.edit().remove("clip").apply()
+                }) { Text("Remove clip") }
+            }
         }
-        if (mode != null && mode != "delete") {
-            TextButton(onClick = { confirm = "delete" }) { Text("Delete goal data from server") }
+        TextButton(onClick = { confirm = "clear" }) {
+            Text("Clear local goal data", color = MaterialTheme.colorScheme.error)
         }
-        TextButton(onClick = { chooseClip.launch(arrayOf("video/*")) }) {
-            Text(if (clip == null) "Choose motivational clip" else "Change motivational clip")
+    }
+    if (feedback != null) {
+        LaunchedEffect(feedback) {
+            android.widget.Toast.makeText(context, feedback, android.widget.Toast.LENGTH_LONG).show()
+            feedback = null
         }
-        if (clip != null) {
-            TextButton(onClick = { context.startActivity(Intent(context, GoalClipActivity::class.java)) }) { Text("Play clip") }
-            TextButton(onClick = {
-                releaseClip(context, clip)
-                clip = null
-                store.preferences.edit().remove("clip").apply()
-            }) { Text("Remove clip") }
-        }
-        TextButton(onClick = { confirm = "clear" }) { Text("Clear local goal data") }
-        feedback?.let { Text(it) }
     }
 
     when (confirm) {
@@ -250,6 +305,7 @@ internal fun GoalsScreen(modifier: Modifier) {
                             limit = store.limit.toString()
                             target = store.target.toString()
                             configured = false
+                            editing = true
                             refresh++
                         } else sharing.stop(delete = true)
                         confirm = null
@@ -264,4 +320,14 @@ private fun releaseClip(context: android.content.Context, clip: String?) {
     if (clip != null) runCatching {
         context.contentResolver.releasePersistableUriPermission(Uri.parse(clip), Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
+}
+
+@Composable
+private fun GoalProgress(value: Int, target: Int, label: String) {
+    Text("$value of $target $label", style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    LinearProgressIndicator(
+        progress = { (value.toFloat() / target).coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 8.dp),
+    )
 }

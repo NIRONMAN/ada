@@ -8,6 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OnboardingPermissionsTest {
+    @Test fun setupProgressCountsOnlyApplicablePermissions() {
+        val older = permissions(Build.VERSION_CODES.TIRAMISU).copy(fullScreenAllowed = true)
+        assertEquals(2, older.requiredCount)
+        assertEquals(2, older.grantedCount)
+        assertEquals(0, older.copy(usageAccessAllowed = false, notificationsAllowed = false).grantedCount)
+
+        val newer = permissions(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        assertEquals(3, newer.requiredCount)
+        assertEquals(2, newer.grantedCount)
+        assertEquals(3, newer.copy(fullScreenAllowed = true).grantedCount)
+    }
+
     @Test fun olderAndroidUsesSettingsOnlyIfNotificationsAreOff() {
         val allowed = permissions(Build.VERSION_CODES.S_V2)
         assertTrue(allowed.canContinue)

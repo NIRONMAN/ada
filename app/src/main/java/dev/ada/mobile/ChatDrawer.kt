@@ -63,6 +63,8 @@ internal fun ChatDrawer(
                 Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                AdaMark(36.dp)
+                Spacer(Modifier.width(12.dp))
                 Text(
                     "Ada",
                     Modifier.weight(1f).semantics { heading() },
@@ -73,9 +75,9 @@ internal fun ChatDrawer(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DrawerDestination("Chat", destination == AdaDestination.CHAT, onChat)
-                DrawerDestination("Goals", destination == AdaDestination.GOALS, onGoals)
-                DrawerDestination("Settings", destination == AdaDestination.SETTINGS, onSettings)
+                DrawerDestination("Chat", R.drawable.ic_chat, destination == AdaDestination.CHAT, onChat)
+                DrawerDestination("Goals", R.drawable.ic_goals, destination == AdaDestination.GOALS, onGoals)
+                DrawerDestination("Settings", R.drawable.ic_settings, destination == AdaDestination.SETTINGS, onSettings)
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             if (state.endpoint != null) {
@@ -197,17 +199,19 @@ internal fun ChatDrawer(
 }
 
 @Composable
-private fun RowScope.DrawerDestination(label: String, active: Boolean, onClick: () -> Unit) {
+private fun RowScope.DrawerDestination(label: String, icon: Int, active: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
-        color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.weight(1f).semantics { selected = active },
     ) {
-        Box(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center,
+        Column(
+            Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Icon(painterResource(icon), null, Modifier.size(22.dp))
             Text(label, style = MaterialTheme.typography.labelLarge)
         }
     }

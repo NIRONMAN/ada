@@ -84,11 +84,7 @@ class AdaCallActivity : ComponentActivity() {
             if (!answered) finishCall()
         }
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                background = Color(0xFF23162A),
-                primary = Color(0xFFE3B8F0),
-                secondary = Color(0xFFFFB5A5),
-            ), typography = AdaTypography) {
+            AdaTheme(darkTheme = true) {
                 BackHandler { finishCall() }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     var showMessage by remember { mutableStateOf(false) }
@@ -109,10 +105,10 @@ class AdaCallActivity : ComponentActivity() {
                             )
                             Spacer(Modifier.height(18.dp))
                             Box(
-                                Modifier.size(136.dp).background(Color(0xFF3C2744), CircleShape),
+                                Modifier.size(136.dp).background(Color(0xFF2B4178), CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Surface(shape = CircleShape, color = Color(0xFF502459)) {
+                                Surface(shape = CircleShape, color = Color(0xFF1B3062)) {
                                     Image(painterResource(R.drawable.ada_logo), contentDescription = null,
                                         modifier = Modifier.size(104.dp))
                                 }
@@ -144,8 +140,8 @@ class AdaCallActivity : ComponentActivity() {
                             if (answered) {
                                 CallControl(
                                     "Speaker", R.drawable.ic_ada_call_speaker,
-                                    if (speakerOn) Color(0xFFE3B8F0) else Color(0xFF4A3752),
-                                    if (speakerOn) Color(0xFF23162A) else Color.White,
+                                    if (speakerOn) Color(0xFFAEC3FF) else Color(0xFF344361),
+                                    if (speakerOn) Color(0xFF101524) else Color.White,
                                     modifier = Modifier.semantics { stateDescription = if (speakerOn) "On" else "Off" },
                                     enabled = audioRoute != null,
                                     onClick = { audioRoute?.selectSpeaker(!speakerOn) },
@@ -153,7 +149,7 @@ class AdaCallActivity : ComponentActivity() {
                                 CallControl("End call", R.drawable.ic_ada_call_end, Color(0xFFD64353), onClick = ::finishCall)
                             } else {
                                 CallControl("Decline", R.drawable.ic_ada_call_end, Color(0xFFD64353), onClick = ::finishCall)
-                                CallControl("Answer", R.drawable.ic_ada_call_answer, Color(0xFF19794D), enabled = !answering, onClick = ::answer)
+                                CallControl("Answer", R.drawable.ic_ada_call_answer, Color(0xFF3458BE), enabled = !answering, onClick = ::answer)
                             }
                         }
                     }

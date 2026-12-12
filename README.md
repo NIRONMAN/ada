@@ -35,7 +35,7 @@ Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open the menu and choose **Settings**. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
+Tap **Connect Hermes** on the welcome screen or open **Settings** from the chat header. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
 
 Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The connection status reflects the latest gateway check or chat request. You can start drafting while Ada checks the connection. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
 
@@ -95,12 +95,12 @@ resolve the app’s display name.
 Open **Goals** to set a daily limit across selected apps and a daily job
 application target. Ada requests **Usage Access** during the initial Android
 permission setup so it can read foreground events for Goals. **Log application**
-records a manual check-in.
+records a manual check-in. After **Save goals**, the daily view opens with progress and check-ins. Tap **Edit goals** to change the targets or selected apps.
 **Show last 7 days** displays the phone’s recap using Android’s available usage
 history and local check-ins.
 
 With Ada notifications enrolled on the authenticated Hermes gateway, choose
-**Share with Hermes** to enable coaching. Ada sends today’s total minutes across
+**Share with server** to enable coaching. Ada sends today’s total minutes across
 the selected apps, check-in count, targets and local time zone. Usage events,
 app names and the selected video stay on the phone during Goals coaching. Hermes stores one summary
 per day and removes summaries older than 14 days during coaching checks. **Pause sharing** stops new uploads and local

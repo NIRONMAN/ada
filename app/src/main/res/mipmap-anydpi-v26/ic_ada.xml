@@ -1,6 +1,9 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ada_plum" />
+    <background android:drawable="@color/ada_midnight" />
     <foreground>
-        <inset android:drawable="@drawable/ada_logo" android:inset="3dp" />
+        <inset android:drawable="@drawable/ada_logo" android:inset="9dp" />
     </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ada_logo" android:inset="9dp" />
+    </monochrome>
 </adaptive-icon>

@@ -20,6 +20,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,7 +52,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -172,6 +172,7 @@ private fun AdaScreen(
     onCallDemo: (String) -> Unit,
 ) {
     val state by chat.state.collectAsStateWithLifecycle()
+    var updatesFirst by rememberSaveable { mutableStateOf(false) }
     var destination by rememberSaveable { mutableStateOf(AdaDestination.CHAT) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -186,7 +187,10 @@ private fun AdaScreen(
         if (goalOpenRequest > 0) navigate(AdaDestination.GOALS)
     }
     LaunchedEffect(updateOpenRequest) {
-        if (updateOpenRequest > 0) navigate(AdaDestination.SETTINGS)
+        if (updateOpenRequest > 0) {
+            updatesFirst = true
+            navigate(AdaDestination.SETTINGS)
+        }
     }
     BackHandler(enabled = drawer.isOpen || destination != AdaDestination.CHAT || state.profileTranscript != null) {
         when {
@@ -250,7 +254,7 @@ private fun AdaScreen(
                     isOpen = drawer.isOpen,
                     onChat = { chat.closeProfileTranscript(); navigate(AdaDestination.CHAT) },
                     onGoals = { navigate(AdaDestination.GOALS) },
-                    onSettings = { navigate(AdaDestination.SETTINGS) },
+                    onSettings = { updatesFirst = false; navigate(AdaDestination.SETTINGS) },
                     onClose = { navigate(destination) },
                     onNew = { chat.newChat().also { if (it) navigate(AdaDestination.CHAT) } },
                     onOpen = { id -> chat.selectChat(id).also { if (it) navigate(AdaDestination.CHAT) } },
@@ -280,6 +284,12 @@ private fun AdaScreen(
                     chatTitle = (state.profileTranscript?.chat?.title ?: state.selectedSession?.title)
                         ?.takeIf { destination == AdaDestination.CHAT },
                     connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
+                    onAction = {
+                        if (destination == AdaDestination.CHAT) {
+                            updatesFirst = false
+                            navigate(AdaDestination.SETTINGS)
+                        } else navigate(AdaDestination.CHAT)
+                    },
                     onMenu = {
                         focus.clearFocus()
                         scope.launch { drawer.open() }
@@ -296,7 +306,7 @@ private fun AdaScreen(
                     AdaDestination.CHAT -> screenState.SaveableStateProvider("chat") {
                         val transcript = state.profileTranscript
                         if (transcript == null) {
-                            ChatScreen(chat, state, content, onCallDemo) { navigate(AdaDestination.SETTINGS) }
+                            ChatScreen(chat, state, content, onCallDemo) { updatesFirst = false; navigate(AdaDestination.SETTINGS) }
                         } else {
                             key(transcript.chat.id) {
                                 ProfileChatView(
@@ -308,6 +318,7 @@ private fun AdaScreen(
                     AdaDestination.GOALS -> GoalsScreen(modifier = content)
                     AdaDestination.SETTINGS -> AdaSettings(
                         modifier = content,
+                        updatesFirst = updatesFirst,
                         appearance = appearance,
                         onAppearanceChange = onAppearanceChange,
                         sending = state.sending,
@@ -342,6 +353,7 @@ private fun AdaHeader(
     chatTitle: String?,
     connection: HermesConnectionStatus?,
     onMenu: () -> Unit,
+    onAction: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -349,13 +361,14 @@ private fun AdaHeader(
         ))) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Row(
-                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+                    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onMenu) {
                         Icon(painterResource(R.drawable.ic_menu), contentDescription = "Open menu")
                     }
+                    if (connection != null) AdaMark(36.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
                             title,
@@ -373,13 +386,17 @@ private fun AdaHeader(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (connection != null && connection != HermesConnectionStatus.CONNECTED) {
+                        if (connection != null && (chatTitle == null || connection != HermesConnectionStatus.CONNECTED)) {
                             ConnectionLabel(connection)
                         }
                     }
+                    IconButton(onClick = onAction) {
+                        if (connection != null || chatTitle != null) {
+                            Icon(painterResource(R.drawable.ic_settings), "Settings")
+                        } else Icon(painterResource(R.drawable.ic_close), "Return to chat")
+                    }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }
@@ -388,10 +405,10 @@ private fun AdaHeader(
 private fun ConnectionLabel(status: HermesConnectionStatus) {
     Text(
         when (status) {
-            HermesConnectionStatus.NOT_CONFIGURED -> "Connection needed"
-            HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unconfirmed"
+            HermesConnectionStatus.NOT_CONFIGURED -> "No assistant connected"
+            HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unverified"
             HermesConnectionStatus.CHECKING -> "Connecting…"
-            HermesConnectionStatus.CONNECTED -> "Connected"
+            HermesConnectionStatus.CONNECTED -> "Hermes connected"
             HermesConnectionStatus.TOKEN_REJECTED -> "API token rejected"
         },
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -402,7 +419,7 @@ private fun ConnectionLabel(status: HermesConnectionStatus) {
 
 @Composable
 internal fun AdaMark(size: Dp) {
-    Surface(shape = RoundedCornerShape(28), color = colorResource(R.color.ada_plum)) {
+    Surface(shape = RoundedCornerShape(28), color = colorResource(R.color.ada_midnight)) {
         Image(painterResource(R.drawable.ada_logo), contentDescription = null, modifier = Modifier.size(size))
     }
 }
@@ -425,7 +442,7 @@ private fun ChatScreen(
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                         .heightIn(min = maxHeight)
-                        .padding(horizontal = 8.dp, vertical = 24.dp)
+                        .padding(vertical = 16.dp)
                         .graphicsLayer {
                             alpha = welcomeProgress
                             translationY = 10.dp.toPx() * (1f - welcomeProgress)
@@ -433,31 +450,46 @@ private fun ChatScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Box(Modifier.padding(12.dp)) { AdaMark(70.dp) }
-                    }
-                    Spacer(Modifier.height(20.dp))
+                    Horizon()
+                    Spacer(Modifier.height(24.dp))
                     Text(
                         if (state.endpoint == null) "Hi, I’m Ada." else "How can I help?",
-                        modifier = Modifier.semantics { heading() },
+                        modifier = Modifier.fillMaxWidth().semantics { heading() },
                         style = MaterialTheme.typography.displaySmall,
-                        textAlign = TextAlign.Center,
                     )
+                    Spacer(Modifier.height(8.dp))
                     if (state.endpoint == null) {
-                        Spacer(Modifier.height(10.dp))
                         Text(
-                            "Set up your connection to chat with Ada. You can also try an incoming call on this phone.",
-                            modifier = Modifier.widthIn(max = 300.dp),
+                            "Connect Hermes to start chatting, or try an incoming call on this phone.",
+                            modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
                         )
-                        Spacer(Modifier.height(20.dp))
-                        Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Set up connection")
+                        Spacer(Modifier.height(24.dp))
+                        Button(onClick = onSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                            Text("Connect Hermes")
+                        }
+                        TextButton(onClick = { onCallDemo(CALL_DEMO_MESSAGE) }) {
+                            Icon(painterResource(R.drawable.ic_ada_call_answer), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Try a demo call")
+                        }
+                    } else if (state.draft.isBlank()) {
+                        Text("Choose a starting point or write your own message.",
+                            Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(16.dp))
+                        listOf("Help me plan my day", "Set a timer for 5 minutes", "Show me my app usage today").forEach { prompt ->
+                            Surface(
+                                onClick = { chat.editDraft(prompt) },
+                                enabled = !state.sending && !state.modelSettings.busy,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            ) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(prompt, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                    Icon(painterResource(R.drawable.ic_add), null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
                         }
                     }
                 }
@@ -470,11 +502,17 @@ private fun ChatScreen(
 
         state.notificationRequest?.let { request ->
             key(request) {
-                SettingsCard("Notifications") {
-                    NotificationEnrollmentControls(onRegistered = { chat.dismissNotificationRequest(request) })
-                    OutlinedButton(onClick = { chat.dismissNotificationRequest(request) }) { Text("Dismiss") }
-                }
-                Spacer(Modifier.height(8.dp))
+                val dismiss = { chat.dismissNotificationRequest(request) }
+                AlertDialog(
+                    onDismissRequest = dismiss,
+                    title = { Text("Notifications") },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            NotificationEnrollmentControls(onRegistered = dismiss)
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = dismiss) { Text("Dismiss") } },
+                )
             }
         }
 
@@ -501,7 +539,15 @@ private fun ChatScreen(
                 )
             }
         }
-        ChatComposer(state, chat::editDraft) { chat.send(onCallDemo) }
+        val needsSetup = state.endpoint == null && state.draft.isNotBlank() && parseCallDemo(state.draft) == null
+        if (needsSetup) {
+            Text("Connect Hermes to send this draft.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ChatComposer(state, chat::editDraft, needsSetup, onSettings) {
+            if (needsSetup) onSettings()
+            else chat.send(onCallDemo)
+        }
     }
 }
 
@@ -562,11 +608,18 @@ private fun TypingIndicator() {
 }
 
 @Composable
-private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () -> Unit) {
+private fun ChatComposer(
+    state: ChatState,
+    onEdit: (String) -> Unit,
+    needsSetup: Boolean,
+    onSettings: () -> Unit,
+    onSend: () -> Unit,
+) {
     val enabled = !state.sending && !state.modelSettings.busy
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(
             1.dp,
@@ -575,8 +628,12 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
         ),
     ) {
         Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
-            ActionSuggestions(
-                enabled = !state.sending,
+            if (state.endpoint == null) {
+                IconButton(onClick = onSettings, modifier = Modifier.padding(bottom = 4.dp)) {
+                    Icon(painterResource(R.drawable.ic_link), "Set up connection")
+                }
+            } else ActionSuggestions(
+                enabled = enabled,
                 onSelect = { prompt ->
                     onEdit(if (state.draft.isBlank()) prompt else state.draft + "\n" + prompt)
                 },
@@ -589,8 +646,8 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
                 placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Message Ada") },
                 enabled = enabled,
                 maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                keyboardOptions = KeyboardOptions(imeAction = if (needsSetup) ImeAction.Go else ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend() }, onGo = { onSend() }),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
@@ -606,7 +663,8 @@ private fun ChatComposer(state: ChatState, onEdit: (String) -> Unit, onSend: () 
                 enabled = enabled && state.draft.isNotBlank(),
                 modifier = Modifier.padding(bottom = 4.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_send), contentDescription = "Send message")
+                if (needsSetup) Icon(painterResource(R.drawable.ic_settings), "Connect before sending")
+                else Icon(painterResource(R.drawable.ic_send), contentDescription = "Send message")
             }
         }
     }
@@ -627,12 +685,12 @@ internal fun MessageBubble(message: Message) {
                     shape = RoundedCornerShape(
                         topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp,
                     ),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.primary,
                 ) {
                     Text(
                         message.text,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                     )
                 }
             }
@@ -645,29 +703,34 @@ internal fun MessageBubble(message: Message) {
                     AdaMark(24.dp)
                     Text("Ada", style = MaterialTheme.typography.titleSmall)
                 }
-                Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                SelectionContainer { Text(message.text, style = MaterialTheme.typography.bodyLarge) }
             }
         }
     }
 }
 
 @Composable
-internal fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsCard(title: String, icon: Int, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                title,
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(painterResource(icon), null, Modifier.padding(7.dp).size(20.dp))
+                }
+                Text(
+                    title,
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
             content()
         }
     }
@@ -676,6 +739,7 @@ internal fun SettingsCard(title: String, content: @Composable ColumnScope.() -> 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AdaSettings(
+    updatesFirst: Boolean,
     modifier: Modifier,
     appearance: AdaAppearance,
     onAppearanceChange: (AdaAppearance) -> Unit,
@@ -690,43 +754,40 @@ private fun AdaSettings(
     onCallDemo: (String) -> Unit,
     onSave: (String, String) -> String?,
 ) {
+    var confirmForget by remember(savedEndpoint) { mutableStateOf(false) }
     var endpoint by remember(savedEndpoint) { mutableStateOf(savedEndpoint.orEmpty()) }
     var token by remember(savedEndpoint) { mutableStateOf("") }
     var replacingToken by remember(savedEndpoint) { mutableStateOf(false) }
     var revealedToken by remember(savedEndpoint) { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget connection?") },
+            text = { Text("Ada will remove the saved server URL and API token from this phone. You’ll need both to reconnect.") },
+            confirmButton = {
+                TextButton(onClick = { confirmForget = false; error = onForget() }) {
+                    Text("Forget connection", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
+        )
+    }
     val usesSavedEndpoint = savedEndpoint != null && endpoint.trim() == savedEndpoint
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { revealedToken = null }
     revealedToken?.let { SavedTokenDialog(it) { revealedToken = null } }
 
+    val scroll = rememberScrollState()
+    LaunchedEffect(updatesFirst) { if (updatesFirst) scroll.scrollTo(0) }
     Column(
-        modifier = modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
+        modifier = modifier.verticalScroll(scroll).padding(top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        SettingsCard("App updates") { AdaUpdateControls() }
-        SettingsCard("Appearance") {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                AdaAppearance.entries.forEachIndexed { index, choice ->
-                    SegmentedButton(
-                        selected = appearance == choice,
-                        onClick = { onAppearanceChange(choice) },
-                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.primary,
-                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
-                            activeBorderColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        icon = {},
-                    ) {
-                        Text(choice.label)
-                    }
-                }
-            }
-        }
-        SettingsCard("Connection") {
+        if (updatesFirst) SettingsCard("App updates", R.drawable.ic_updates) { AdaUpdateControls() }
+        SettingsCard("Connection", R.drawable.ic_link) {
             ConnectionLabel(connection)
             Text(
-                "Ada saves your connection securely on this device.",
+                "Enter your Hermes server URL and API token. Ada stores them securely on this phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -796,19 +857,39 @@ private fun AdaSettings(
                     }
                 }
                 OutlinedButton(
-                    onClick = { error = onForget() },
+                    onClick = { confirmForget = true },
                     enabled = !sending && !modelRequestBusy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
-                    Text("Forget connection")
+                    Text("Forget connection", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
         modelManagement?.invoke()
-        SettingsCard("Notifications") { NotificationEnrollmentControls() }
-        SettingsCard("Ada calls") {
+        SettingsCard("Appearance", R.drawable.ic_appearance) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                AdaAppearance.entries.forEachIndexed { index, choice ->
+                    SegmentedButton(
+                        selected = appearance == choice,
+                        onClick = { onAppearanceChange(choice) },
+                        shape = SegmentedButtonDefaults.itemShape(index, AdaAppearance.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primary,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                            activeBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        icon = {},
+                    ) {
+                        Text(choice.label)
+                    }
+                }
+            }
+        }
+        SettingsCard("Notifications", R.drawable.ic_notification) { NotificationEnrollmentControls() }
+        SettingsCard("Ada calls", R.drawable.ic_ada_call_answer) {
             CallSettings(onCallDemo)
         }
+        if (!updatesFirst) SettingsCard("App updates", R.drawable.ic_updates) { AdaUpdateControls() }
     }
 }
 
@@ -824,7 +905,7 @@ private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
         if (!state.sending && settings.catalog == null && settings.status == null) chat.loadModels()
     }
 
-    SettingsCard("Models") {
+    SettingsCard("Models", R.drawable.ic_models) {
         catalog?.defaultModel?.let { Text("Default for new chats: ${it.display}") }
         catalog?.currentModel?.let { Text("Current in this chat: ${it.display}") }
         if (catalog?.models?.isNotEmpty() == true) {

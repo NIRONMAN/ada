@@ -40,7 +40,9 @@ internal data class OnboardingPermissions(
     private val showNotificationRationale: Boolean,
 ) {
     val requiresFullScreenAccess get() = sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-    val canContinue get() = notificationsAllowed && usageAccessAllowed && (!requiresFullScreenAccess || fullScreenAllowed)
+    val requiredCount get() = if (requiresFullScreenAccess) 3 else 2
+    val grantedCount get() = listOf(notificationsAllowed, usageAccessAllowed, requiresFullScreenAccess && fullScreenAllowed).count { it }
+    val canContinue get() = grantedCount == requiredCount
     val notificationAction get() = when {
         notificationsAllowed -> null
         sdk < Build.VERSION_CODES.TIRAMISU -> NotificationPermissionAction.SETTINGS
@@ -107,24 +109,34 @@ internal fun PermissionOnboarding(
         settingsError = !activity.openAdaPermissionSettings(action)
     }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AdaMark(64.dp)
+                Horizon()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Set up Ada",
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.headlineLarge,
                     )
-                    Text("Allow these Android permissions to continue. You can set up your connection and incoming calls in Ada Settings.")
+                    Text(
+                        if (permissions.canContinue) "You’re ready to continue."
+                        else "Allow the permissions below to continue. You can connect Hermes afterward.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("${permissions.grantedCount} of ${permissions.requiredCount} permissions allowed",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    LinearProgressIndicator(
+                        progress = { permissions.grantedCount.toFloat() / permissions.requiredCount },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 PermissionCard(
                     title = "Notifications",
@@ -165,12 +177,12 @@ internal fun PermissionOnboarding(
                 }
                 PermissionCard(
                     title = "Usage Access",
-                    description = "Select Ada in Android Settings to allow access. Goals measures time only for apps you select. Sharing summaries with your connected server is a separate choice.",
+                    description = "Choose Ada in Android Settings. Goals tracks time in apps you select. You decide separately whether to share summaries.",
                     allowed = permissions.usageAccessAllowed,
                 ) {
                     if (!permissions.usageAccessAllowed) {
                         OutlinedButton(onClick = { openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
-                            Text("Open Android Usage Access")
+                            Text("Open Usage Access")
                         }
                     }
                 }
@@ -196,22 +208,25 @@ internal fun PermissionOnboarding(
 
 @Composable
 private fun PermissionCard(title: String, description: String, allowed: Boolean, actions: @Composable () -> Unit) {
-    SettingsCard(title) {
-        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            color = if (allowed) MaterialTheme.colorScheme.tertiaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (allowed) MaterialTheme.colorScheme.onTertiaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-        ) {
-            Text(
-                if (allowed) "Allowed" else "Required",
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.labelMedium,
-            )
+    Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(), shadowElevation = 1.dp) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (allowed) MaterialTheme.colorScheme.tertiaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Text(
+                        if (allowed) "Allowed" else "Required",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            actions()
         }
-        actions()
     }
 }

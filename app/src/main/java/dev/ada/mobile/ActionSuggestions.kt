@@ -87,7 +87,7 @@ internal fun ActionSuggestions(
     var anchorTop by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val availableHeight = with(density) { anchorTop.coerceAtLeast(0f).toDp() }
-    val pillHeight = with(density) { maxOf(36.dp, 20.sp.toDp() + 8.dp) }
+    val pillHeight = with(density) { maxOf(48.dp, 20.sp.toDp() + 8.dp) }
     val rowHeight = pillHeight + 4.dp
 
     Box(modifier.onGloballyPositioned { anchorTop = it.positionInWindow().y }) {
