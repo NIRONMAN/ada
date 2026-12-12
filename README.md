@@ -10,7 +10,7 @@ Ada is an Android client that lets personal AI assistants act on your phone. Ask
 
 ## Development status
 
-Ada has a native text chat. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
+Ada has native text chat with editable Android voice dictation. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
 
 In **Settings → Appearance**, choose **System**, **Light**, or **Dark**. Ada follows Android by default and remembers your choice on this device.
 
@@ -35,11 +35,15 @@ Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Tap **Connect Hermes** on the welcome screen or open **Settings** from the chat header. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
+Tap **Connect Hermes** on the welcome screen or open **Menu → Settings → Connection**. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
 
 Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The connection status reflects the latest gateway check or chat request. You can start drafting while Ada checks the connection. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
 
 Open the menu to start a **New chat** or reopen a conversation under **Saved chats**. Choose **Load older chats** to see the next page, or search titles across all saved chats for the current connection. Each chat’s options let you rename it or delete it from the phone. Ada restores your last open chat when you relaunch the app. A send interrupted before Ada saved a reply can be restored as a draft for you to review.
+
+While connected, tap **Actions** to add a suggestion to the draft. Review or edit the text before sending. A suggestion alone does not run a phone action.
+
+Tap the microphone to dictate with your Android speech service. Ada requests offline recognition, but the service may process audio online. Ada receives text and does not record or store audio. You can edit the draft before sending. If your phone has no speech service, you can still type.
 
 Ada keeps the visible transcripts in private app storage, excluded from Android backups. Each history belongs to the exact URL and token used to create it. The TUI gateway keeps the assistant’s context under the saved Hermes session ID. With chat completions, Ada sends the selected conversation with each request.
 

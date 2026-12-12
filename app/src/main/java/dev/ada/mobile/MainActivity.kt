@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
@@ -19,6 +20,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -37,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -281,14 +285,9 @@ private fun AdaScreen(
                         AdaDestination.GOALS -> "Goals"
                         AdaDestination.SETTINGS -> "Settings"
                     },
-                    chatTitle = (state.profileTranscript?.chat?.title ?: state.selectedSession?.title)
-                        ?.takeIf { destination == AdaDestination.CHAT },
                     connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
-                    onAction = {
-                        if (destination == AdaDestination.CHAT) {
-                            updatesFirst = false
-                            navigate(AdaDestination.SETTINGS)
-                        } else navigate(AdaDestination.CHAT)
+                    onReturn = if (destination == AdaDestination.CHAT) null else {
+                        { navigate(AdaDestination.CHAT) }
                     },
                     onMenu = {
                         focus.clearFocus()
@@ -350,10 +349,9 @@ private fun AdaScreen(
 @Composable
 private fun AdaHeader(
     title: String,
-    chatTitle: String?,
     connection: HermesConnectionStatus?,
     onMenu: () -> Unit,
-    onAction: () -> Unit,
+    onReturn: (() -> Unit)?,
 ) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -377,23 +375,12 @@ private fun AdaHeader(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (chatTitle != null) {
-                            Text(
-                                chatTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (connection != null && (chatTitle == null || connection != HermesConnectionStatus.CONNECTED)) {
-                            ConnectionLabel(connection)
-                        }
+                        if (connection != null) ConnectionLabel(connection)
                     }
-                    IconButton(onClick = onAction) {
-                        if (connection != null || chatTitle != null) {
-                            Icon(painterResource(R.drawable.ic_settings), "Settings")
-                        } else Icon(painterResource(R.drawable.ic_close), "Return to chat")
+                    if (onReturn != null) {
+                        IconButton(onClick = onReturn) {
+                            Icon(painterResource(R.drawable.ic_close), "Return to chat")
+                        }
                     }
                 }
             }
@@ -475,10 +462,8 @@ private fun ChatScreen(
                             Text("Try a demo call")
                         }
                     } else if (state.draft.isBlank()) {
-                        Text("Choose a starting point or write your own message.",
-                            Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(16.dp))
-                        listOf("Help me plan my day", "Set a timer for 5 minutes", "Show me my app usage today").forEach { prompt ->
+                        listOf("Help me plan my day", "Show me my app usage today").forEach { prompt ->
                             Surface(
                                 onClick = { chat.editDraft(prompt) },
                                 enabled = !state.sending && !state.modelSettings.busy,
@@ -544,7 +529,7 @@ private fun ChatScreen(
             Text("Connect Hermes to send this draft.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        ChatComposer(state, chat::editDraft, needsSetup, onSettings) {
+        ChatComposer(state, chat::editDraft, needsSetup) {
             if (needsSetup) onSettings()
             else chat.send(onCallDemo)
         }
@@ -612,7 +597,6 @@ private fun ChatComposer(
     state: ChatState,
     onEdit: (String) -> Unit,
     needsSetup: Boolean,
-    onSettings: () -> Unit,
     onSend: () -> Unit,
 ) {
     val enabled = !state.sending && !state.modelSettings.busy
@@ -627,22 +611,11 @@ private fun ChatComposer(
             else MaterialTheme.colorScheme.outline,
         ),
     ) {
-        Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.Bottom) {
-            if (state.endpoint == null) {
-                IconButton(onClick = onSettings, modifier = Modifier.padding(bottom = 4.dp)) {
-                    Icon(painterResource(R.drawable.ic_link), "Set up connection")
-                }
-            } else ActionSuggestions(
-                enabled = enabled,
-                onSelect = { prompt ->
-                    onEdit(if (state.draft.isBlank()) prompt else state.draft + "\n" + prompt)
-                },
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
+        Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
             TextField(
                 value = state.draft,
                 onValueChange = onEdit,
-                modifier = Modifier.weight(1f).semantics { contentDescription = "Message" },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Message" },
                 placeholder = { Text(if (state.endpoint == null) "Try “call me”" else "Message Ada") },
                 enabled = enabled,
                 maxLines = 4,
@@ -658,13 +631,22 @@ private fun ChatComposer(
                     disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             )
-            FilledIconButton(
-                onClick = onSend,
-                enabled = enabled && state.draft.isNotBlank(),
-                modifier = Modifier.padding(bottom = 4.dp),
-            ) {
-                if (needsSetup) Icon(painterResource(R.drawable.ic_settings), "Connect before sending")
-                else Icon(painterResource(R.drawable.ic_send), contentDescription = "Send message")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (state.endpoint != null) {
+                    ActionSuggestions(
+                        enabled = enabled,
+                        onSelect = { onEdit(appendToDraft(state.draft, it)) },
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                key(state.endpoint, state.sessionId) {
+                    VoiceInput(enabled) { onEdit(appendToDraft(state.draft, it)) }
+                }
+                FilledIconButton(onClick = onSend, enabled = enabled && state.draft.isNotBlank()) {
+                    if (needsSetup) Icon(painterResource(R.drawable.ic_link), "Connect before sending")
+                    else Icon(painterResource(R.drawable.ic_send), "Send message")
+                }
             }
         }
     }
@@ -736,6 +718,43 @@ internal fun SettingsCard(title: String, icon: Int, content: @Composable ColumnS
     }
 }
 
+@Composable
+private fun SettingsSection(
+    title: String,
+    icon: Int,
+    initiallyOpen: Boolean = false,
+    summary: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable(initiallyOpen) { mutableStateOf(initiallyOpen) }
+    val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(200), label = "Section arrow")
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    summary?.invoke()
+                }
+                Icon(painterResource(R.drawable.ic_expand), null, Modifier.rotate(angle))
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    Modifier.padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AdaSettings(
@@ -781,13 +800,16 @@ private fun AdaSettings(
     LaunchedEffect(updatesFirst) { if (updatesFirst) scroll.scrollTo(0) }
     Column(
         modifier = modifier.verticalScroll(scroll).padding(top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (updatesFirst) SettingsCard("App updates", R.drawable.ic_updates) { AdaUpdateControls() }
-        SettingsCard("Connection", R.drawable.ic_link) {
-            ConnectionLabel(connection)
+        if (updatesFirst) SettingsSection("App updates", R.drawable.ic_updates, initiallyOpen = true) { AdaUpdateControls() }
+        SettingsSection(
+            "Connection", R.drawable.ic_link,
+            initiallyOpen = savedEndpoint == null && !updatesFirst,
+            summary = { ConnectionLabel(connection) },
+        ) {
             Text(
-                "Enter your Hermes server URL and API token. Ada stores them securely on this phone.",
+                "Ada stores your Hermes URL and token securely on this phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -866,7 +888,11 @@ private fun AdaSettings(
             }
         }
         modelManagement?.invoke()
-        SettingsCard("Appearance", R.drawable.ic_appearance) {
+        SettingsSection(
+            "Appearance", R.drawable.ic_appearance,
+            summary = { Text(appearance.label, style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        ) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 AdaAppearance.entries.forEachIndexed { index, choice ->
                     SegmentedButton(
@@ -885,11 +911,11 @@ private fun AdaSettings(
                 }
             }
         }
-        SettingsCard("Notifications", R.drawable.ic_notification) { NotificationEnrollmentControls() }
-        SettingsCard("Ada calls", R.drawable.ic_ada_call_answer) {
+        SettingsSection("Notifications", R.drawable.ic_notification) { NotificationEnrollmentControls() }
+        SettingsSection("Ada calls", R.drawable.ic_ada_call_answer) {
             CallSettings(onCallDemo)
         }
-        if (!updatesFirst) SettingsCard("App updates", R.drawable.ic_updates) { AdaUpdateControls() }
+        if (!updatesFirst) SettingsSection("App updates", R.drawable.ic_updates) { AdaUpdateControls() }
     }
 }
 
@@ -901,11 +927,10 @@ private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
     val enabled = !state.sending && !settings.busy
     var showModels by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.endpoint, state.sessionId, state.sending) {
-        if (!state.sending && settings.catalog == null && settings.status == null) chat.loadModels()
-    }
-
-    SettingsCard("Models", R.drawable.ic_models) {
+    SettingsSection("Models", R.drawable.ic_models) {
+        LaunchedEffect(state.endpoint, state.sessionId, state.sending) {
+            if (!state.sending && settings.catalog == null && settings.status == null) chat.loadModels()
+        }
         catalog?.defaultModel?.let { Text("Default for new chats: ${it.display}") }
         catalog?.currentModel?.let { Text("Current in this chat: ${it.display}") }
         if (catalog?.models?.isNotEmpty() == true) {
