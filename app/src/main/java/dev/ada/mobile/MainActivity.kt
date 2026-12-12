@@ -187,6 +187,9 @@ private fun AdaScreen(
         destination = next
         scope.launch { drawer.close() }
     }
+    fun startNewChat(): Boolean = chat.newChat().also { started ->
+        if (started) navigate(AdaDestination.CHAT)
+    }
     LaunchedEffect(goalOpenRequest) {
         if (goalOpenRequest > 0) navigate(AdaDestination.GOALS)
     }
@@ -260,7 +263,7 @@ private fun AdaScreen(
                     onGoals = { navigate(AdaDestination.GOALS) },
                     onSettings = { updatesFirst = false; navigate(AdaDestination.SETTINGS) },
                     onClose = { navigate(destination) },
-                    onNew = { chat.newChat().also { if (it) navigate(AdaDestination.CHAT) } },
+                    onNew = ::startNewChat,
                     onOpen = { id -> chat.selectChat(id).also { if (it) navigate(AdaDestination.CHAT) } },
                     onSearch = chat::searchChats,
                     onLoadMore = chat::loadMoreChats,
@@ -286,6 +289,10 @@ private fun AdaScreen(
                         AdaDestination.SETTINGS -> "Settings"
                     },
                     connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
+                    onNewChat = if (destination == AdaDestination.CHAT) {
+                        { startNewChat() }
+                    } else null,
+                    newChatEnabled = state.endpoint != null && !state.sending && !state.modelSettings.busy,
                     onReturn = if (destination == AdaDestination.CHAT) null else {
                         { navigate(AdaDestination.CHAT) }
                     },
@@ -352,6 +359,8 @@ private fun AdaHeader(
     connection: HermesConnectionStatus?,
     onMenu: () -> Unit,
     onReturn: (() -> Unit)?,
+    onNewChat: (() -> Unit)?,
+    newChatEnabled: Boolean,
 ) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -377,7 +386,11 @@ private fun AdaHeader(
                         )
                         if (connection != null) ConnectionLabel(connection)
                     }
-                    if (onReturn != null) {
+                    if (onNewChat != null) {
+                        IconButton(onClick = onNewChat, enabled = newChatEnabled) {
+                            Icon(painterResource(R.drawable.ic_new_chat), contentDescription = "New chat")
+                        }
+                    } else if (onReturn != null) {
                         IconButton(onClick = onReturn) {
                             Icon(painterResource(R.drawable.ic_close), "Return to chat")
                         }
