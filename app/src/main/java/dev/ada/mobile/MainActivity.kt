@@ -98,7 +98,14 @@ class MainActivity : ComponentActivity() {
                     initialBackend = AssistantBackend.entries.firstOrNull {
                         it.name == assistantPreferences.getString("backend", null)
                     } ?: AssistantBackend.HERMES,
-                    saveBackend = { assistantPreferences.edit().putString("backend", it.name).apply() },
+                    personaStore = AndroidPersonaStore(assistantPreferences),
+                    initialPersonaId = assistantPreferences.getString("persona", null),
+                    savePersonaSelection = { persona ->
+                        check(assistantPreferences.edit()
+                            .putString("backend", persona.backend.name)
+                            .putString("persona", persona.id)
+                            .commit())
+                    },
                 ) {
                     when {
                         !NotificationEnrollment.available(applicationContext) -> AdaCallReadiness.UNAVAILABLE
@@ -253,6 +260,20 @@ private fun AdaScreen(
         )
     }
 
+    var showPersonaEditor by rememberSaveable { mutableStateOf(false) }
+    var personaError by remember { mutableStateOf<String?>(null) }
+    val selectPersona: (String) -> Unit = { id ->
+        personaError = chat.switchPersona(id)
+        if (personaError == null) navigate(AdaDestination.CHAT)
+    }
+    if (showPersonaEditor) PersonaEditor(chat::addPersona) { showPersonaEditor = false }
+    personaError?.let { error ->
+        AlertDialog(
+            onDismissRequest = { personaError = null },
+            text = { Text(error) },
+            confirmButton = { TextButton(onClick = { personaError = null }) { Text("OK") } },
+        )
+    }
     ModalNavigationDrawer(
         modifier = Modifier.imePadding(),
         drawerState = drawer,
@@ -263,6 +284,8 @@ private fun AdaScreen(
             ) {
                 ChatDrawer(
                     state = state,
+                    onPersona = selectPersona,
+                    onAddPersona = { showPersonaEditor = true },
                     destination = destination,
                     isOpen = drawer.isOpen,
                     onChat = { chat.closeProfileTranscript(); navigate(AdaDestination.CHAT) },
@@ -295,6 +318,11 @@ private fun AdaScreen(
                         AdaDestination.SETTINGS -> "Settings"
                     },
                     backend = state.backend,
+                    personaSelector = {
+                        if (destination == AdaDestination.CHAT) {
+                            PersonaSelector(state, selectPersona) { showPersonaEditor = true }
+                        }
+                    },
                     connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
                     onNewChat = if (destination == AdaDestination.CHAT) {
                         { startNewChat() }
@@ -319,7 +347,12 @@ private fun AdaScreen(
                     AdaDestination.CHAT -> screenState.SaveableStateProvider("chat") {
                         val transcript = state.profileTranscript
                         if (transcript == null) {
-                            ChatScreen(chat, state, content, onCallDemo) { updatesFirst = false; navigate(AdaDestination.SETTINGS) }
+                            key(state.persona.id) {
+                                ChatScreen(chat, state, content, onCallDemo) {
+                                    updatesFirst = false
+                                    navigate(AdaDestination.SETTINGS)
+                                }
+                            }
                         } else {
                             key(transcript.chat.id) {
                                 ProfileChatView(
@@ -371,6 +404,7 @@ private fun AdaHeader(
     onReturn: (() -> Unit)?,
     onNewChat: (() -> Unit)?,
     newChatEnabled: Boolean,
+    personaSelector: @Composable () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -400,6 +434,7 @@ private fun AdaHeader(
                         IconButton(onClick = onNewChat, enabled = newChatEnabled) {
                             Icon(painterResource(R.drawable.ic_new_chat), contentDescription = "New chat")
                         }
+                        personaSelector()
                     } else if (onReturn != null) {
                         IconButton(onClick = onReturn) {
                             Icon(painterResource(R.drawable.ic_close), "Return to chat")

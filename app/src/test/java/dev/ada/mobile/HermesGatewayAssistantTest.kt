@@ -852,6 +852,15 @@ class HermesGatewayAssistantTest {
         }
     }
 
+    @Test
+    fun includesCustomPersonaInstructionsInTheGatewayTurn() {
+        val instruction = "Reply as a concise planner."
+        withGateway(billingError = false, systemInstruction = instruction) { assistant, _ ->
+            val reply = runBlocking { assistant.reply(listOf(Message(Role.USER, "Plan today"))) }
+            assertEquals("Reply to Plan today\n\n$instruction", reply)
+        }
+    }
+
     private fun withGateway(
         billingError: Boolean,
         onNotificationRequest: (String) -> Unit = {},
@@ -862,6 +871,7 @@ class HermesGatewayAssistantTest {
         upgrades: Int = 1,
         onDescribe: (WebSocket, String) -> Unit = { socket, reply -> socket.send(reply) },
         onServerResponse: () -> Unit = {},
+        systemInstruction: String = ADA_IDENTITY,
         test: (HermesGatewayAssistant, MockWebServer) -> Unit,
     ) {
         withGatewayClient(rejectedToken, upgradeDelaySeconds, upgrades, { nextSession ->
@@ -871,7 +881,10 @@ class HermesGatewayAssistantTest {
                 onServerResponse = onServerResponse,
             )
         }) { client, server ->
-            HermesGatewayAssistant(server.url("/").toString(), "test-token", client, onNotificationRequest).use { assistant ->
+            HermesGatewayAssistant(
+                server.url("/").toString(), "test-token", client, onNotificationRequest,
+                systemInstruction = systemInstruction,
+            ).use { assistant ->
                 test(assistant, server)
             }
         }

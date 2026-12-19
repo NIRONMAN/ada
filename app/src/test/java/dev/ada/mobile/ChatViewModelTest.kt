@@ -1,5 +1,6 @@
 package dev.ada.mobile
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -206,6 +207,46 @@ class ChatViewModelTest {
         val restored = ChatViewModel(hermes, sessions, openClawStore = openClaw, initialBackend = selected)
         assertEquals(AssistantBackend.OPENCLAW, restored.state.value.backend)
         assertEquals("http://127.0.0.1:18789", restored.state.value.endpoint)
+    }
+
+    @Test
+    fun customHermesPersonaKeepsItsOwnHistoryAndDraftOnTheSharedConnection() {
+        val credentials = MemoryStore()
+        val sessions = MemorySessions()
+        val profiles = object : PersonaStore {
+            var entries = emptyList<Persona>()
+            override fun load() = entries
+            override fun save(personas: List<Persona>) { entries = personas }
+        }
+        val chat = ChatViewModel(credentials, sessions, personaStore = profiles) { AdaCallReadiness.READY }
+        assertNull(chat.connectHermes(endpoint, "fixture-token"))
+        chat.editDraft("Enable notifications")
+        chat.send {}
+        val defaultHistory = chat.state.value.messages
+        chat.editDraft("Default draft")
+
+        assertNull(chat.addPersona(JSONObject()
+            .put("name", "Planner").put("icon", "P").put("backend", "HERMES")
+            .put("prompt", "Give two next steps.")))
+        val planner = profiles.entries.single()
+        assertEquals("Give two next steps.", planner.systemInstruction)
+        assertEquals(planner, Persona.parse(planner.toJson(), planner.id))
+        assertNull(chat.switchPersona(planner.id))
+        assertEquals("", chat.state.value.draft)
+        assertTrue(chat.state.value.messages.isEmpty())
+        assertFalse(chat.state.value.serverHistoryAvailable)
+        assertEquals("fixture-token", chat.savedToken())
+
+        chat.editDraft("Planner draft")
+        assertNull(chat.switchPersona("hermes"))
+        assertEquals(defaultHistory, chat.state.value.messages)
+        assertEquals("Default draft", chat.state.value.draft)
+        assertNull(chat.switchPersona(planner.id))
+        assertEquals("Planner draft", chat.state.value.draft)
+
+        val restored = ChatViewModel(credentials, sessions, personaStore = profiles, initialPersonaId = planner.id)
+        assertEquals(planner, restored.state.value.persona)
+        assertTrue(restored.state.value.messages.isEmpty())
     }
 
     @Test

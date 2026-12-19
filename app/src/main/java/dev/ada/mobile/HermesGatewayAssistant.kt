@@ -41,6 +41,7 @@ internal class HermesGatewayAssistant(
     private val httpClient: OkHttpClient = defaultClient,
     private val onNotificationRequest: (String) -> Unit = {},
     private val onConnectionLost: (HermesGatewayAssistant) -> Unit = {},
+    private val systemInstruction: String = ADA_IDENTITY,
 ) : Assistant, AutoCloseable {
     private val request = Request.Builder()
         .url(endpoint)
@@ -90,7 +91,7 @@ internal class HermesGatewayAssistant(
                         stored = it
                     }
                 try {
-                    active.prompt(id, "${history.last().text}\n\n$ADA_IDENTITY", onAccepted, onFallback = onModelStatus)
+                    active.prompt(id, "${history.last().text}\n\n$systemInstruction", onAccepted, onFallback = onModelStatus)
                 } catch (failure: HermesTurnException) {
                     val reason = failure.modelFailure ?: throw failure
                     val failed = failure.model ?: active.attachedModel ?: throw failure
