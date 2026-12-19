@@ -172,6 +172,43 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun switchingAssistantsKeepsCredentialsDraftsAndChatsSeparate() {
+        val hermes = MemoryStore()
+        val openClaw = MemoryStore()
+        val sessions = MemorySessions()
+        var selected = AssistantBackend.HERMES
+        val chat = ChatViewModel(hermes, sessions, openClawStore = openClaw, saveBackend = { selected = it }) {
+            AdaCallReadiness.READY
+        }
+        assertNull(chat.connectHermes(endpoint, "hermes-key"))
+        chat.editDraft("Enable notifications")
+        chat.send { error("Unexpected call") }
+        val hermesMessages = chat.state.value.messages
+        chat.editDraft("Hermes draft")
+
+        assertNull(chat.switchBackend(AssistantBackend.OPENCLAW))
+        assertEquals(AssistantBackend.OPENCLAW, selected)
+        assertEquals("", chat.state.value.draft)
+        assertTrue(chat.state.value.messages.isEmpty())
+        assertNotNull(chat.connectHermes("http://198.51.100.1:18789", "claw-key"))
+        assertNull(chat.connectHermes("http://127.0.0.1:18789", "claw-key"))
+        chat.editDraft("OpenClaw draft")
+        assertEquals("claw-key", openClaw.credentials?.token)
+        assertEquals("hermes-key", hermes.credentials?.token)
+
+        assertNull(chat.switchBackend(AssistantBackend.HERMES))
+        assertEquals(hermesMessages, chat.state.value.messages)
+        assertEquals("Hermes draft", chat.state.value.draft)
+        assertNull(chat.switchBackend(AssistantBackend.OPENCLAW))
+        assertEquals("OpenClaw draft", chat.state.value.draft)
+        assertTrue(chat.state.value.messages.isEmpty())
+
+        val restored = ChatViewModel(hermes, sessions, openClawStore = openClaw, initialBackend = selected)
+        assertEquals(AssistantBackend.OPENCLAW, restored.state.value.backend)
+        assertEquals("http://127.0.0.1:18789", restored.state.value.endpoint)
+    }
+
+    @Test
     fun pagesAllSavedChatsAndSearchesTheirTitlesAcrossPagesWithinTheConnection() {
         val connection = HermesCredentials(endpoint, "test-key")
         val credentials = MemoryStore().apply { save(connection) }

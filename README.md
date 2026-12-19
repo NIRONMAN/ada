@@ -35,7 +35,9 @@ Use JDK 17 or newer, Android SDK 35 with Build Tools 34.0.0, and an Android 8.0 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Tap **Connect Hermes** on the welcome screen or open **Menu → Settings → Connection**. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
+Tap **Connect assistant** on the welcome screen or open **Menu → Settings**, then choose **Hermes**. Enter the secure Hermes TUI gateway WebSocket URL and bearer token, then select **Save connection**. The gateway must be reachable from the phone with a trusted TLS certificate. Ada also accepts a full HTTPS URL ending in `/v1/chat/completions` for deployments using the Hermes API Server. See the [Hermes programmatic integration docs](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration).
+
+For OpenClaw, enable `gateway.http.endpoints.chatCompletions.enabled` on the Gateway. Select **OpenClaw** in Ada and enter the Gateway HTTPS URL and Gateway token. If the Gateway runs on the phone, Ada also accepts its loopback HTTP URL at `127.0.0.1`. The **Hermes** and **OpenClaw** buttons in chat switch between their saved conversations. OpenClaw uses the Gateway's default agent for chat. See the [OpenClaw Chat Completions documentation](https://docs.openclaw.ai/gateway/openai-http-api).
 
 Ada encrypts the gateway URL and token on the device using Android Keystore and restores the saved settings on launch. The connection status reflects the latest gateway check or chat request. You can start drafting while Ada checks the connection. Use **Check connection** to refresh it from Settings. **Show token** reveals the saved token and lets you copy it. Use **Replace token** to enter a new one or **Forget connection** to remove the saved settings.
 
@@ -45,7 +47,7 @@ While connected, tap **Actions** to add a suggestion to the draft. Review or edi
 
 Tap the microphone to dictate with your Android speech service. Ada requests offline recognition, but the service may process audio online. Ada receives text and does not record or store audio. You can edit the draft before sending. If your phone has no speech service, you can still type.
 
-Ada keeps the visible transcripts in private app storage, excluded from Android backups. Each history belongs to the exact URL and token used to create it. The TUI gateway keeps the assistant’s context under the saved Hermes session ID. With chat completions, Ada sends the selected conversation with each request.
+Ada keeps the visible transcripts in private app storage, excluded from Android backups. Each history belongs to the assistant, URL, and token used to create it. The TUI gateway keeps the assistant’s context under the saved Hermes session ID. With chat completions, Ada sends the selected conversation with each request.
 
 Manage server copies and chats started in other Hermes clients from Hermes itself.
 

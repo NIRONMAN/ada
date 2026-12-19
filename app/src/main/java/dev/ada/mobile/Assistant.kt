@@ -2,7 +2,7 @@ package dev.ada.mobile
 
 import java.io.IOException
 import java.net.URL
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -25,11 +25,22 @@ internal const val ADA_IDENTITY = "You are Ada, the assistant in the Ada Android
     "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name. " +
     "Answer directly without introducing yourself in routine replies or naming the backend as the assistant."
 
-class HermesAssistant(private val endpoint: URL, private val token: String) : Assistant {
+class HermesAssistant(endpoint: URL, token: String) : Assistant by ChatCompletionsAssistant(endpoint, token, "hermes-agent")
+
+internal class OpenClawAssistant(endpoint: URL, token: String) : Assistant by
+    ChatCompletionsAssistant(endpoint, token, "openclaw/default", allowLoopback = true)
+
+private class ChatCompletionsAssistant(
+    private val endpoint: URL,
+    private val token: String,
+    private val model: String,
+    allowLoopback: Boolean = false,
+) : Assistant {
     init {
-        require(endpoint.protocol == "https" && endpoint.host.isNotBlank() &&
+        val local = allowLoopback && endpoint.protocol == "http" && endpoint.host == "127.0.0.1"
+        require((endpoint.protocol == "https" || local) && endpoint.host.isNotBlank() &&
             endpoint.userInfo == null && endpoint.query == null && endpoint.ref == null)
-        require(token.isNotBlank() && token.none { it.isWhitespace() })
+        require(token.isNotBlank() && token.none { it.isWhitespace() || it.isISOControl() })
     }
 
     override suspend fun checkConnection() = withContext(Dispatchers.IO) {
@@ -50,7 +61,7 @@ class HermesAssistant(private val endpoint: URL, private val token: String) : As
                 put(JSONObject().put("role", message.role.wireName).put("content", message.text))
             }
         }
-        val payload = JSONObject().put("model", "hermes-agent").put("messages", messages)
+        val payload = JSONObject().put("model", model).put("messages", messages)
         val connection = open(endpoint, timeout = 90_000)
         try {
             connection.requestMethod = "POST"
@@ -66,14 +77,14 @@ class HermesAssistant(private val endpoint: URL, private val token: String) : As
         }
     }
 
-    private fun open(url: URL, timeout: Int) = (url.openConnection() as HttpsURLConnection).apply {
+    private fun open(url: URL, timeout: Int) = (url.openConnection() as HttpURLConnection).apply {
         instanceFollowRedirects = false
         connectTimeout = minOf(10_000, timeout)
         readTimeout = timeout
         setRequestProperty("Authorization", "Bearer $token")
     }
 
-    private fun readResponse(connection: HttpsURLConnection): String {
+    private fun readResponse(connection: HttpURLConnection): String {
         val status = connection.responseCode
         if (status == 401 || status == 403) throw HermesAuthenticationException()
         if (status !in 200..299) throw IOException("HTTP $status")

@@ -20,13 +20,15 @@ internal interface HermesCredentialStore {
     fun clear()
 }
 
-internal class AndroidHermesCredentialStore(context: Context) : HermesCredentialStore {
-    private val preferences = context.getSharedPreferences("hermes_connection", Context.MODE_PRIVATE)
+internal class AndroidHermesCredentialStore(context: Context, backend: AssistantBackend = AssistantBackend.HERMES) : HermesCredentialStore {
+    private val namespace = if (backend == AssistantBackend.HERMES) "hermes" else "openclaw"
+    private val preferences = context.getSharedPreferences("${namespace}_connection", Context.MODE_PRIVATE)
+    private val keyAlias = "ada.$namespace.connection"
 
     override fun load(): HermesCredentials? {
         val encrypted = preferences.getString("ciphertext", null) ?: return null
         val iv = preferences.getString("iv", null) ?: throw IOException("Missing credential IV")
-        val key = keyStore().getKey(KEY_ALIAS, null) as? SecretKey ?: throw IOException("Missing credential key")
+        val key = keyStore().getKey(keyAlias, null) as? SecretKey ?: throw IOException("Missing credential key")
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
         val decrypted = cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP))
@@ -35,11 +37,11 @@ internal class AndroidHermesCredentialStore(context: Context) : HermesCredential
     }
 
     override fun save(credentials: HermesCredentials) {
-        val key = keyStore().getKey(KEY_ALIAS, null) as? SecretKey ?: KeyGenerator
+        val key = keyStore().getKey(keyAlias, null) as? SecretKey ?: KeyGenerator
             .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             .apply {
                 init(KeyGenParameterSpec.Builder(
-                    KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
                 ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .build())
@@ -62,7 +64,6 @@ internal class AndroidHermesCredentialStore(context: Context) : HermesCredential
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private companion object {
-        const val KEY_ALIAS = "ada.hermes.connection"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

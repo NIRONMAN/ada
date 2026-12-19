@@ -20,7 +20,7 @@
     </queries>
     <application android:label="Ada" android:allowBackup="false"
         android:icon="@mipmap/ic_ada"
-        android:usesCleartextTraffic="false" android:theme="@style/Theme.Ada">
+        android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config" android:theme="@style/Theme.Ada">
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="@string/ada_notification_channel" />

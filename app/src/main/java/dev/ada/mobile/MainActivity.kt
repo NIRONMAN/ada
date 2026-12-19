@@ -88,11 +88,17 @@ class MainActivity : ComponentActivity() {
                 val enrollment = NotificationEnrollment(applicationContext)
                 val alerts = AdaAlerts(applicationContext)
                 val usage = AppUsageReport(applicationContext)
+                val assistantPreferences = getSharedPreferences("assistant_selection", MODE_PRIVATE)
                 ChatViewModel(
                     AndroidHermesCredentialStore(applicationContext),
                     AndroidChatSessionStore(applicationContext),
                     readAppUsage = usage::today,
                     hasUsageAccess = usage::hasUsageAccess,
+                    openClawStore = AndroidHermesCredentialStore(applicationContext, AssistantBackend.OPENCLAW),
+                    initialBackend = AssistantBackend.entries.firstOrNull {
+                        it.name == assistantPreferences.getString("backend", null)
+                    } ?: AssistantBackend.HERMES,
+                    saveBackend = { assistantPreferences.edit().putString("backend", it.name).apply() },
                 ) {
                     when {
                         !NotificationEnrollment.available(applicationContext) -> AdaCallReadiness.UNAVAILABLE
@@ -288,6 +294,7 @@ private fun AdaScreen(
                         AdaDestination.GOALS -> "Goals"
                         AdaDestination.SETTINGS -> "Settings"
                     },
+                    backend = state.backend,
                     connection = state.connection.takeIf { destination == AdaDestination.CHAT && state.profileTranscript == null },
                     onNewChat = if (destination == AdaDestination.CHAT) {
                         { startNewChat() }
@@ -328,6 +335,8 @@ private fun AdaScreen(
                         appearance = appearance,
                         onAppearanceChange = onAppearanceChange,
                         sending = state.sending,
+                        backend = state.backend,
+                        onSwitch = chat::switchBackend,
                         modelManagement = if (chat.canManageModels()) {
                             { HermesModelSettings(chat, state) }
                         } else null,
@@ -357,6 +366,7 @@ private fun AdaScreen(
 private fun AdaHeader(
     title: String,
     connection: HermesConnectionStatus?,
+    backend: AssistantBackend,
     onMenu: () -> Unit,
     onReturn: (() -> Unit)?,
     onNewChat: (() -> Unit)?,
@@ -384,7 +394,7 @@ private fun AdaHeader(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (connection != null) ConnectionLabel(connection)
+                        if (connection != null) ConnectionLabel(connection, backend)
                     }
                     if (onNewChat != null) {
                         IconButton(onClick = onNewChat, enabled = newChatEnabled) {
@@ -402,13 +412,13 @@ private fun AdaHeader(
 }
 
 @Composable
-private fun ConnectionLabel(status: HermesConnectionStatus) {
+private fun ConnectionLabel(status: HermesConnectionStatus, backend: AssistantBackend = AssistantBackend.HERMES) {
     Text(
         when (status) {
             HermesConnectionStatus.NOT_CONFIGURED -> "No assistant connected"
             HermesConnectionStatus.UNVERIFIED, HermesConnectionStatus.CHECK_FAILED -> "Connection unverified"
             HermesConnectionStatus.CHECKING -> "Connecting…"
-            HermesConnectionStatus.CONNECTED -> "Hermes connected"
+            HermesConnectionStatus.CONNECTED -> "${backend.label} connected"
             HermesConnectionStatus.TOKEN_REJECTED -> "API token rejected"
         },
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -425,6 +435,21 @@ internal fun AdaMark(size: Dp) {
 }
 
 @Composable
+private fun AssistantSelector(backend: AssistantBackend, enabled: Boolean, onSwitch: (AssistantBackend) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        AssistantBackend.entries.forEachIndexed { index, choice ->
+            SegmentedButton(
+                selected = backend == choice,
+                onClick = { onSwitch(choice) },
+                enabled = enabled,
+                shape = SegmentedButtonDefaults.itemShape(index, AssistantBackend.entries.size),
+                icon = {},
+            ) { Text(choice.label) }
+        }
+    }
+}
+
+@Composable
 private fun ChatScreen(
     chat: ChatViewModel, state: ChatState, modifier: Modifier,
     onCallDemo: (String) -> Unit, onSettings: () -> Unit,
@@ -436,7 +461,12 @@ private fun ChatScreen(
         animationSpec = tween(durationMillis = 240),
         label = "Welcome",
     )
+    var switchError by remember(state.backend) { mutableStateOf<String?>(null) }
     Column(modifier) {
+        AssistantSelector(state.backend, !state.sending && !state.modelSettings.busy) {
+            switchError = chat.switchBackend(it)
+        }
+        switchError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (state.messages.isEmpty()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
@@ -460,14 +490,14 @@ private fun ChatScreen(
                     Spacer(Modifier.height(8.dp))
                     if (state.endpoint == null) {
                         Text(
-                            "Connect Hermes to start chatting, or try an incoming call on this phone.",
+                            "Connect an assistant to start chatting, or try an incoming call on this phone.",
                             modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(24.dp))
                         Button(onClick = onSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                            Text("Connect Hermes")
+                            Text("Connect assistant")
                         }
                         TextButton(onClick = { onCallDemo(CALL_DEMO_MESSAGE) }) {
                             Icon(painterResource(R.drawable.ic_ada_call_answer), null, Modifier.size(18.dp))
@@ -539,7 +569,7 @@ private fun ChatScreen(
         }
         val needsSetup = state.endpoint == null && state.draft.isNotBlank() && parseCallDemo(state.draft) == null
         if (needsSetup) {
-            Text("Connect Hermes to send this draft.", style = MaterialTheme.typography.bodyMedium,
+            Text("Connect an assistant to send this draft.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ChatComposer(state, chat::editDraft, needsSetup) {
@@ -776,6 +806,8 @@ private fun AdaSettings(
     appearance: AdaAppearance,
     onAppearanceChange: (AdaAppearance) -> Unit,
     sending: Boolean,
+    backend: AssistantBackend,
+    onSwitch: (AssistantBackend) -> String?,
     modelManagement: (@Composable () -> Unit)?,
     modelRequestBusy: Boolean,
     savedEndpoint: String?,
@@ -786,12 +818,12 @@ private fun AdaSettings(
     onCallDemo: (String) -> Unit,
     onSave: (String, String) -> String?,
 ) {
-    var confirmForget by remember(savedEndpoint) { mutableStateOf(false) }
-    var endpoint by remember(savedEndpoint) { mutableStateOf(savedEndpoint.orEmpty()) }
-    var token by remember(savedEndpoint) { mutableStateOf("") }
-    var replacingToken by remember(savedEndpoint) { mutableStateOf(false) }
-    var revealedToken by remember(savedEndpoint) { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var confirmForget by remember(backend, savedEndpoint) { mutableStateOf(false) }
+    var endpoint by remember(backend, savedEndpoint) { mutableStateOf(savedEndpoint.orEmpty()) }
+    var token by remember(backend, savedEndpoint) { mutableStateOf("") }
+    var replacingToken by remember(backend, savedEndpoint) { mutableStateOf(false) }
+    var revealedToken by remember(backend, savedEndpoint) { mutableStateOf<String?>(null) }
+    var error by remember(backend) { mutableStateOf<String?>(null) }
     if (confirmForget) {
         AlertDialog(
             onDismissRequest = { confirmForget = false },
@@ -816,13 +848,14 @@ private fun AdaSettings(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (updatesFirst) SettingsSection("App updates", R.drawable.ic_updates, initiallyOpen = true) { AdaUpdateControls() }
+        AssistantSelector(backend, !sending && !modelRequestBusy) { error = onSwitch(it) }
         SettingsSection(
-            "Connection", R.drawable.ic_link,
+            "${backend.label} connection", R.drawable.ic_link,
             initiallyOpen = savedEndpoint == null && !updatesFirst,
-            summary = { ConnectionLabel(connection) },
+            summary = { ConnectionLabel(connection, backend) },
         ) {
             Text(
-                "Ada stores your Hermes URL and token securely on this phone.",
+                "Ada stores your ${backend.label} URL and token securely on this phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -832,7 +865,7 @@ private fun AdaSettings(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 label = { Text("Server URL") },
-                placeholder = { Text("wss://assistant.example.com") },
+                placeholder = { Text(if (backend == AssistantBackend.HERMES) "wss://assistant.example.com" else "https://assistant.example.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 singleLine = true,
             )

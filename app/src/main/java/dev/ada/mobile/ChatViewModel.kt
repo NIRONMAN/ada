@@ -16,7 +16,10 @@ enum class HermesConnectionStatus {
     NOT_CONFIGURED, UNVERIFIED, CHECKING, CONNECTED, CHECK_FAILED, TOKEN_REJECTED,
 }
 
+internal enum class AssistantBackend(val label: String) { HERMES("Hermes"), OPENCLAW("OpenClaw") }
+
 internal data class ChatState(
+    val backend: AssistantBackend = AssistantBackend.HERMES,
     val endpoint: String? = null,
     val connection: HermesConnectionStatus = HermesConnectionStatus.NOT_CONFIGURED,
     val messages: List<Message> = emptyList(),
@@ -77,9 +80,13 @@ internal class ChatViewModel(
     private val gatewayClient: OkHttpClient = HermesGatewayAssistant.defaultClient,
     private val readAppUsage: suspend () -> String? = { null },
     private val hasUsageAccess: () -> Boolean = { true },
+    private val openClawStore: HermesCredentialStore? = null,
+    initialBackend: AssistantBackend = AssistantBackend.HERMES,
+    private val saveBackend: (AssistantBackend) -> Unit = {},
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
+    private val backendDrafts = mutableMapOf<AssistantBackend, String>()
     private var connectionCheck: Job? = null
     private var foreground = false
     private val handledNotificationRequests = mutableSetOf<String>()
@@ -89,14 +96,14 @@ internal class ChatViewModel(
     private var profileHistoryJob: Job? = null
     private var profileTranscriptJob: Job? = null
     private var profileChats = emptyList<HermesHistoryChat>()
-    private val mutableState = MutableStateFlow(ChatState())
+    private val mutableState = MutableStateFlow(ChatState(backend = initialBackend))
     val state = mutableState.asStateFlow()
 
     init {
         try {
-            store.load()?.let { applyConnection(it, createAssistant(it)) }
+            activeStore().load()?.let { applyConnection(it, createAssistant(it)) }
         } catch (_: Exception) {
-            mutableState.value = ChatState(error = "Could not restore your connection. Enter it again in Settings.")
+            mutableState.value = ChatState(backend = initialBackend, error = "Could not restore your connection. Enter it again in Settings.")
         }
     }
 
@@ -344,7 +351,7 @@ internal class ChatViewModel(
             } catch (failure: Exception) {
                 failure.connectionStatus()
             }
-            if (!state.value.sending) {
+            if (assistant === active && !state.value.sending) {
                 mutableState.value = state.value.copy(connection = status)
             }
         }
@@ -474,6 +481,27 @@ internal class ChatViewModel(
         }
     }
 
+    private fun activeStore(backend: AssistantBackend = state.value.backend): HermesCredentialStore =
+        if (backend == AssistantBackend.HERMES) store else checkNotNull(openClawStore)
+
+    fun switchBackend(backend: AssistantBackend): String? {
+        if (backend == state.value.backend) return null
+        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current request before switching assistants."
+        val previous = state.value
+        try {
+            val updated = activeStore(backend).load()
+            val connection = updated?.let { createAssistant(it, backend) }
+            saveBackend(backend)
+            backendDrafts[previous.backend] = previous.draft
+            applyConnection(updated, connection, backend)
+            backendDrafts.remove(backend)?.let(::editDraft)
+        } catch (_: Exception) {
+            return "Could not switch assistants on this phone."
+        }
+        if (foreground) checkHermes()
+        return null
+    }
+
     fun connectHermes(address: String, token: String): String? {
         if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current request before changing the connection."
         val endpoint = address.trim()
@@ -492,7 +520,7 @@ internal class ChatViewModel(
             return "Enter a secure server URL and API token."
         }
         try {
-            store.save(updated)
+            activeStore().save(updated)
         } catch (_: Exception) {
             return "Could not save the connection on this device."
         }
@@ -503,7 +531,7 @@ internal class ChatViewModel(
     fun forgetHermes(): String? {
         if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current request before removing the connection."
         try {
-            store.clear()
+            activeStore().clear()
         } catch (_: Exception) {
             return "Could not remove the saved connection."
         }
@@ -511,8 +539,16 @@ internal class ChatViewModel(
         return null
     }
 
-    private fun createAssistant(credentials: HermesCredentials): Assistant {
+    private fun createAssistant(credentials: HermesCredentials, backend: AssistantBackend = state.value.backend): Assistant {
         val endpoint = credentials.endpoint
+        if (backend == AssistantBackend.OPENCLAW) {
+            val url = URL(endpoint)
+            val path = url.path.trimEnd('/')
+            require(url.userInfo == null && url.query == null && url.ref == null)
+            require(path.isEmpty() || path.endsWith("/v1/chat/completions"))
+            val chatUrl = if (path.isEmpty()) URL(url, "/v1/chat/completions") else URL(url, path)
+            return OpenClawAssistant(chatUrl, credentials.token)
+        }
         if (endpoint.startsWith("https://")) {
             val url = URL(endpoint)
             if (url.path.endsWith("/v1/chat/completions")) return HermesAssistant(url, credentials.token)
@@ -537,7 +573,9 @@ internal class ChatViewModel(
         )
     }
 
-    private fun applyConnection(updated: HermesCredentials?, connection: Assistant?) {
+    private fun applyConnection(
+        updated: HermesCredentials?, connection: Assistant?, backend: AssistantBackend = state.value.backend,
+    ) {
         cancelConnectionCheck()
         profileHistoryJob?.cancel()
         profileHistoryJob = null
@@ -545,12 +583,13 @@ internal class ChatViewModel(
         closeProfileTranscript()
         (assistant as? AutoCloseable)?.close()
         handledNotificationRequests.clear()
-        val draft = state.value.draft.takeIf { credentials == null && updated != null }.orEmpty()
+        val draft = state.value.draft.takeIf { backend == state.value.backend && credentials == null && updated != null }.orEmpty()
         credentials = updated
         assistant = connection
-        sessionScope = updated?.chatScope()
+        sessionScope = updated?.chatScope()?.let { if (backend == AssistantBackend.HERMES) it else "openclaw:$it" }
         gatewaySessionId = null
         mutableState.value = ChatState(
+            backend = backend,
             endpoint = updated?.endpoint,
             connection = if (updated == null) HermesConnectionStatus.NOT_CONFIGURED else HermesConnectionStatus.UNVERIFIED,
             draft = draft,
@@ -596,7 +635,7 @@ internal class ChatViewModel(
         if (text.isEmpty() || current.sending || current.modelSettings.busy || current.profileTranscript != null) return
         val history = current.messages + Message(Role.USER, text)
         val activeAssistant = assistant
-        val demo = if (activeAssistant is HermesGatewayAssistant) null else parseCallDemo(text)
+        val demo = if (activeAssistant is HermesGatewayAssistant || current.backend == AssistantBackend.OPENCLAW) null else parseCallDemo(text)
         if (demo != null) {
             if (!saveBeforeSend(history)) return
             mutableState.value = state.value.copy(messages = history, draft = "", error = null)

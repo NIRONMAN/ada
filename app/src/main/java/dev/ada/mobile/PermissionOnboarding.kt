@@ -128,7 +128,7 @@ internal fun PermissionOnboarding(
                     )
                     Text(
                         if (permissions.canContinue) "You’re ready to continue."
-                        else "Allow the permissions below to continue. You can connect Hermes afterward.",
+                        else "Allow the permissions below to continue. You can connect an assistant afterward.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text("${permissions.grantedCount} of ${permissions.requiredCount} permissions allowed",
