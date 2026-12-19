@@ -56,7 +56,12 @@ def update(params):
             """, (installation, token))
             return {"status": "registered"}
         if operation == "disable":
-            connection.execute("UPDATE registration SET token = NULL WHERE installation = ?", (installation,))
+            # A disabled row also suppresses the fallback to the legacy token file.
+            connection.execute("""
+                INSERT INTO registration VALUES (1, ?, NULL)
+                ON CONFLICT(slot) DO UPDATE SET token = NULL
+                WHERE registration.installation = excluded.installation
+            """, (installation,))
             return {"status": "disabled"}
         changed = connection.execute("""
             UPDATE registration SET token = ?

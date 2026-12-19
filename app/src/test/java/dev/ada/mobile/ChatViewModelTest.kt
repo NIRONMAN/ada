@@ -44,13 +44,24 @@ class ChatViewModelTest {
     fun aPhoneWithNotificationsButWithoutCallPermissionShowsTheCallSetting() {
         val chat = ChatViewModel(MemoryStore(), MemorySessions()) { AdaCallReadiness.CALLS_OFF }
         assertNull(chat.connectHermes(endpoint, "test-key"))
-        chat.editDraft("Call me in 30 seconds")
+        chat.editDraft("Could you call me in 30 seconds?")
 
         chat.send { error("Unexpected local call") }
 
         assertEquals("In Ada Settings, choose Allow incoming calls, then send your request again.",
             chat.state.value.messages.last().text)
         assertNull(chat.state.value.notificationRequest)
+    }
+
+    @Test
+    fun callRoutingDistinguishesPhoneRequestsFromNamingRequests() {
+        listOf("Call me", "Call me: The demo starts now.", "Call me tomorrow",
+            "Call me and tell me the task list", "Please give me an Ada call", "Schedule a call tonight",
+            "Could you please call me in five minutes?",
+        ).forEach { assertTrue(it, callRequest.containsMatchIn(it)) }
+
+        listOf("Call me Ishmael", "Could you call me Ishmael?", "What happens if I say call me?",
+        ).forEach { assertFalse(it, callRequest.containsMatchIn(it)) }
     }
 
     @Test

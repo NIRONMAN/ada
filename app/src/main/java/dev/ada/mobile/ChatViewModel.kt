@@ -760,8 +760,13 @@ internal const val CALL_DEMO_MESSAGE = "Hi, this is Ada. Your call demo is worki
 private val enableNotifications = Regex(
     "(?:please\\s+)?(?:enable|turn on)\\s+(?:ada\\s+)?notifications[.!?]*", RegexOption.IGNORE_CASE,
 )
-private val callRequest = Regex(
-    "^(?:please\\s+)?(?:call me\\b|(?:give me|schedule)\\s+(?:an?\\s+)?(?:ada\\s+)?call\\b)", RegexOption.IGNORE_CASE,
+internal val callRequest = Regex(
+    "^(?:please\\s+)?(?:(?:can|could|would|will) you\\s+)?(?:please\\s+)?" +
+        "(?:call me(?=\\s*[:,.!?]|$|\\s+(?:now|right now|back|later|today|tonight|tomorrow|" +
+        "this|next|in|at|on|after|before|when|every|around|as soon as|and|to|with|please|" +
+        "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\b)" +
+        "|(?:give me|schedule)\\s+(?:an?\\s+)?(?:ada\\s+)?call\\b)",
+    RegexOption.IGNORE_CASE,
 )
 private const val hermesScheduleInstructions = "For requests to do work later or on a recurring schedule, " +
     "create a persistent Hermes scheduler job. Use Hermes cronjob_manage for general tasks. " +

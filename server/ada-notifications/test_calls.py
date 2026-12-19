@@ -101,6 +101,23 @@ class CallTests(unittest.TestCase):
         self.gateway = GatewayContext()
         plugin.register(self.gateway)
 
+    def test_disable_blocks_legacy_recipient_without_affecting_another_enrollment(self):
+        (self.config / "registration-token").write_text("legacy-fixture")
+        self.assertEqual(registration.recipient(), "legacy-fixture")
+
+        installation = str(uuid4())
+        disable = {"operation": "disable", "installation": installation}
+        self.assertEqual(registration.update(disable)["status"], "disabled")
+        self.assertIsNone(registration.recipient())
+        self.assertEqual(registration.update(disable)["status"], "disabled")
+        self.assertEqual(registration.update(dict(disable, operation="refresh", token="old"))["status"],
+                         "not_registered")
+
+        active = self.enroll()
+        registration.update(disable)
+        self.assertEqual(registration.recipient(active), "fixture-phone")
+        self.assertEqual(registration.recipient(), "fixture-phone")
+
     def enroll(self, token="fixture-phone"):
         installation = str(uuid4())
         registration.update({"operation": "enable", "installation": installation, "token": token})
