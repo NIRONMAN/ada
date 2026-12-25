@@ -15,3 +15,7 @@ This was a review-only checkpoint with no product changes or release.
 ## Follow-up fixes
 
 Codex (GPT-6.2-sol, low reasoning effort) added regression coverage, edited the registration and chat routing paths, and reviewed the diff. The legacy opt-out regression failed before the fix. All 12 server tests and the Android unit suite passed afterward, with Android run from a temporary copy. The change is prepared for a direct push to main. Live Hermes deployment and delivery were outside this check.
+
+## Edith deployment
+
+Deployed the registration module from `c19a065` to the Hermes plugin and standalone sender on Edith. Both installed copies matched the source. An isolated test using both installed copies confirmed legacy opt-out, stale refresh rejection, and preservation of another installation's enrollment. Restarted the supervised Hermes gateway and verified its running state and local control socket. No live registration was changed and no push was sent.

@@ -51,6 +51,8 @@ Use the workshop flow for checkpoints: **Explain → Diagram → Test → Fix �
 
 ## Engineering expectations
 
+- Before interacting with a physical Android phone connected over authorized USB debugging, wake the display if it is asleep and dismiss a swipe-only lock screen so the session can proceed automatically. On a USB phone, target its specific ADB serial with `adb -s <serial> shell input keyevent KEYCODE_WAKEUP` and `adb -s <serial> shell wm dismiss-keyguard`. Verify wakefulness with `dumpsys power` and lock-screen state with `dumpsys window policy`. If Android requires a PIN, pattern, password, or biometric, ask the user to unlock the phone. Use the device panel controls for emulators and simulators.
+
 - First inspect the existing project structure and conventions. Do not assume a framework, platform, or command until the repository establishes it.
 - Keep the core interaction legible: user request → Ada's interpretation → any needed confirmation → phone action → truthful result or actionable failure.
 - Handle denied permissions, unavailable hardware, malformed requests, timeouts, and action failures gracefully. Never silently substitute a different action.
