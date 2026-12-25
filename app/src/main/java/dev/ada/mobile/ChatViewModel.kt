@@ -1,5 +1,6 @@
 package dev.ada.mobile
 
+import org.json.JSONObject
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.net.MalformedURLException
@@ -20,6 +21,8 @@ internal enum class AssistantBackend(val label: String) { HERMES("Hermes"), OPEN
 
 internal data class ChatState(
     val backend: AssistantBackend = AssistantBackend.HERMES,
+    val persona: Persona = Persona.defaults.first { it.backend == backend },
+    val personas: List<Persona> = Persona.defaults,
     val endpoint: String? = null,
     val connection: HermesConnectionStatus = HermesConnectionStatus.NOT_CONFIGURED,
     val messages: List<Message> = emptyList(),
@@ -40,6 +43,9 @@ internal data class ChatState(
     val modelSettings: ModelSettings = ModelSettings(),
     val chatModelNotice: String? = null,
 ) {
+    val serverHistoryAvailable: Boolean get() = backend == AssistantBackend.HERMES &&
+        personas.none { it.backend == backend && it !in Persona.defaults }
+
     val sessionId: String? get() = selectedSession?.id
 }
 
@@ -83,10 +89,13 @@ internal class ChatViewModel(
     private val openClawStore: HermesCredentialStore? = null,
     initialBackend: AssistantBackend = AssistantBackend.HERMES,
     private val saveBackend: (AssistantBackend) -> Unit = {},
+    private val personaStore: PersonaStore? = null,
+    initialPersonaId: String? = null,
+    private val savePersonaSelection: (Persona) -> Unit = {},
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
-    private val backendDrafts = mutableMapOf<AssistantBackend, String>()
+    private val personaDrafts = mutableMapOf<String, String>()
     private var connectionCheck: Job? = null
     private var foreground = false
     private val handledNotificationRequests = mutableSetOf<String>()
@@ -96,14 +105,18 @@ internal class ChatViewModel(
     private var profileHistoryJob: Job? = null
     private var profileTranscriptJob: Job? = null
     private var profileChats = emptyList<HermesHistoryChat>()
-    private val mutableState = MutableStateFlow(ChatState(backend = initialBackend))
+    private val initialPersonas = Persona.defaults + personaStore?.load().orEmpty()
+    private val initialPersona = initialPersonas.firstOrNull { it.id == initialPersonaId }
+        ?: Persona.defaults.first { it.backend == initialBackend }
+    private val initialState = ChatState(initialPersona.backend, initialPersona, initialPersonas)
+    private val mutableState = MutableStateFlow(initialState)
     val state = mutableState.asStateFlow()
 
     init {
         try {
             activeStore().load()?.let { applyConnection(it, createAssistant(it)) }
         } catch (_: Exception) {
-            mutableState.value = ChatState(backend = initialBackend, error = "Could not restore your connection. Enter it again in Settings.")
+            mutableState.value = initialState.copy(error = "Could not restore your connection. Enter it again in Settings.")
         }
     }
 
@@ -166,7 +179,7 @@ internal class ChatViewModel(
         val current = state.value.profileHistory
         if (current.loading || current.unsupported) return
         val gateway = assistant as? HermesGatewayAssistant
-        if (gateway == null) {
+        if (gateway == null || !state.value.serverHistoryAvailable) {
             updateProfileHistory(current.copy(unsupported = true))
             return
         }
@@ -484,19 +497,48 @@ internal class ChatViewModel(
     private fun activeStore(backend: AssistantBackend = state.value.backend): HermesCredentialStore =
         if (backend == AssistantBackend.HERMES) store else checkNotNull(openClawStore)
 
-    fun switchBackend(backend: AssistantBackend): String? {
-        if (backend == state.value.backend) return null
-        if (state.value.sending || state.value.modelSettings.busy) return "Wait for the current request before switching assistants."
-        val previous = state.value
-        try {
-            val updated = activeStore(backend).load()
-            val connection = updated?.let { createAssistant(it, backend) }
-            saveBackend(backend)
-            backendDrafts[previous.backend] = previous.draft
-            applyConnection(updated, connection, backend)
-            backendDrafts.remove(backend)?.let(::editDraft)
+    fun switchBackend(backend: AssistantBackend): String? =
+        if (backend == state.value.backend) null
+        else switchPersona(Persona.defaults.first { it.backend == backend }.id)
+
+    fun addPersona(profile: JSONObject): String? {
+        val persona = try {
+            Persona.parse(profile)
         } catch (_: Exception) {
-            return "Could not switch assistants on this phone."
+            return "Enter a name, backend and prompt within the displayed limits."
+        }
+        val personas = state.value.personas + persona
+        try {
+            checkNotNull(personaStore).save(personas.filterNot { it in Persona.defaults })
+        } catch (_: Exception) {
+            return "Could not save the persona on this phone."
+        }
+        mutableState.value = state.value.copy(personas = personas)
+        if (!state.value.serverHistoryAvailable) {
+            profileHistoryJob?.cancel()
+            profileHistoryJob = null
+            profileChats = emptyList()
+            closeProfileTranscript()
+            updateProfileHistory(ProfileHistory())
+        }
+        return null
+    }
+
+    fun switchPersona(id: String): String? {
+        val previous = state.value
+        if (id == previous.persona.id) return null
+        if (previous.sending || previous.modelSettings.busy) return "Wait for the current request before switching personas."
+        val persona = previous.personas.firstOrNull { it.id == id } ?: return "This persona is unavailable."
+        try {
+            val updated = activeStore(persona.backend).load()
+            val connection = updated?.let { createAssistant(it, persona) }
+            saveBackend(persona.backend)
+            savePersonaSelection(persona)
+            personaDrafts[previous.persona.id] = previous.draft
+            applyConnection(updated, connection, persona)
+            personaDrafts.remove(id)?.let(::editDraft)
+        } catch (_: Exception) {
+            return "Could not switch personas on this phone."
         }
         if (foreground) checkHermes()
         return null
@@ -539,22 +581,23 @@ internal class ChatViewModel(
         return null
     }
 
-    private fun createAssistant(credentials: HermesCredentials, backend: AssistantBackend = state.value.backend): Assistant {
+    private fun createAssistant(credentials: HermesCredentials, persona: Persona = state.value.persona): Assistant {
         val endpoint = credentials.endpoint
-        if (backend == AssistantBackend.OPENCLAW) {
+        if (persona.backend == AssistantBackend.OPENCLAW) {
             val url = URL(endpoint)
             val path = url.path.trimEnd('/')
             require(url.userInfo == null && url.query == null && url.ref == null)
             require(path.isEmpty() || path.endsWith("/v1/chat/completions"))
             val chatUrl = if (path.isEmpty()) URL(url, "/v1/chat/completions") else URL(url, path)
-            return OpenClawAssistant(chatUrl, credentials.token)
+            return OpenClawAssistant(chatUrl, credentials.token, persona.systemInstruction)
         }
         if (endpoint.startsWith("https://")) {
             val url = URL(endpoint)
-            if (url.path.endsWith("/v1/chat/completions")) return HermesAssistant(url, credentials.token)
+            if (url.path.endsWith("/v1/chat/completions")) return HermesAssistant(url, credentials.token, persona.systemInstruction)
         }
         return HermesGatewayAssistant(
             endpoint, credentials.token, gatewayClient,
+            systemInstruction = persona.systemInstruction,
             onNotificationRequest = { requestId ->
                 if (handledNotificationRequests.add(requestId)) {
                     mutableState.value = state.value.copy(notificationRequest = requestId)
@@ -574,7 +617,7 @@ internal class ChatViewModel(
     }
 
     private fun applyConnection(
-        updated: HermesCredentials?, connection: Assistant?, backend: AssistantBackend = state.value.backend,
+        updated: HermesCredentials?, connection: Assistant?, persona: Persona = state.value.persona,
     ) {
         cancelConnectionCheck()
         profileHistoryJob?.cancel()
@@ -583,13 +626,21 @@ internal class ChatViewModel(
         closeProfileTranscript()
         (assistant as? AutoCloseable)?.close()
         handledNotificationRequests.clear()
-        val draft = state.value.draft.takeIf { backend == state.value.backend && credentials == null && updated != null }.orEmpty()
+        val draft = state.value.draft.takeIf { persona.id == state.value.persona.id && credentials == null && updated != null }.orEmpty()
         credentials = updated
         assistant = connection
-        sessionScope = updated?.chatScope()?.let { if (backend == AssistantBackend.HERMES) it else "openclaw:$it" }
+        sessionScope = updated?.chatScope()?.let { scope ->
+            when (persona.id) {
+                "hermes" -> scope
+                "openclaw" -> "openclaw:$scope"
+                else -> "persona:${persona.id}:$scope"
+            }
+        }
         gatewaySessionId = null
         mutableState.value = ChatState(
-            backend = backend,
+            backend = persona.backend,
+            persona = persona,
+            personas = state.value.personas,
             endpoint = updated?.endpoint,
             connection = if (updated == null) HermesConnectionStatus.NOT_CONFIGURED else HermesConnectionStatus.UNVERIFIED,
             draft = draft,

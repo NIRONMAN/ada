@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 internal fun ChatDrawer(
     state: ChatState,
     destination: AdaDestination,
+    onPersona: (String) -> Unit,
+    onAddPersona: () -> Unit,
     isOpen: Boolean,
     onChat: () -> Unit,
     onGoals: () -> Unit,
@@ -41,7 +43,7 @@ internal fun ChatDrawer(
     onNextProfilePage: () -> Unit,
     onReadProfileChat: (String) -> Boolean,
 ) {
-    var showProfile by rememberSaveable(state.endpoint) { mutableStateOf(false) }
+    var showProfile by rememberSaveable(state.persona.id, state.serverHistoryAvailable) { mutableStateOf(false) }
     val sessions = state.sessions
     val canChangeChat = state.endpoint != null && !state.sending
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -75,6 +77,20 @@ internal fun ChatDrawer(
                 DrawerDestination("Chat", R.drawable.ic_chat, destination == AdaDestination.CHAT, onChat)
                 DrawerDestination("Goals", R.drawable.ic_goals, destination == AdaDestination.GOALS, onGoals)
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                Text("Personas", Modifier.padding(start = 12.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            items(state.personas, key = { "persona:${it.id}" }) { persona ->
+                NavigationDrawerItem(
+                    label = { Text(persona.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    icon = { Text(persona.icon) },
+                    selected = persona.id == state.persona.id,
+                    onClick = { onPersona(persona.id) },
+                )
+            }
+            item(key = "saved-chats") {
+                TextButton(onClick = onAddPersona) { Text("Add persona") }
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Saved chats", Modifier.weight(1f).semantics { heading() },
                         style = MaterialTheme.typography.titleMedium)
@@ -89,7 +105,7 @@ internal fun ChatDrawer(
                         }
                     }
                 }
-                if (state.endpoint != null) {
+                if (state.endpoint != null && state.serverHistoryAvailable) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         listOf("This phone", "Server").forEachIndexed { index, label ->
                             SegmentedButton(

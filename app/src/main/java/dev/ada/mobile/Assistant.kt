@@ -25,15 +25,16 @@ internal const val ADA_IDENTITY = "You are Ada, the assistant in the Ada Android
     "Identify yourself to the user as Ada, even if earlier messages or backend context use a different name. " +
     "Answer directly without introducing yourself in routine replies or naming the backend as the assistant."
 
-class HermesAssistant(endpoint: URL, token: String) : Assistant by ChatCompletionsAssistant(endpoint, token, "hermes-agent")
+class HermesAssistant(endpoint: URL, token: String, systemInstruction: String = ADA_IDENTITY) : Assistant by ChatCompletionsAssistant(endpoint, token, "hermes-agent", systemInstruction)
 
-internal class OpenClawAssistant(endpoint: URL, token: String) : Assistant by
-    ChatCompletionsAssistant(endpoint, token, "openclaw/default", allowLoopback = true)
+internal class OpenClawAssistant(endpoint: URL, token: String, systemInstruction: String = ADA_IDENTITY) : Assistant by
+    ChatCompletionsAssistant(endpoint, token, "openclaw/default", systemInstruction, allowLoopback = true)
 
 private class ChatCompletionsAssistant(
     private val endpoint: URL,
     private val token: String,
     private val model: String,
+    private val systemInstruction: String,
     allowLoopback: Boolean = false,
 ) : Assistant {
     init {
@@ -56,7 +57,7 @@ private class ChatCompletionsAssistant(
 
     override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String = withContext(Dispatchers.IO) {
         val messages = JSONArray().apply {
-            put(JSONObject().put("role", "system").put("content", ADA_IDENTITY))
+            put(JSONObject().put("role", "system").put("content", systemInstruction))
             history.forEach { message ->
                 put(JSONObject().put("role", message.role.wireName).put("content", message.text))
             }
