@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.net.MalformedURLException
 import java.net.URL
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -42,8 +43,13 @@ internal data class ChatState(
     val profileTranscript: ProfileTranscript? = null,
     val modelSettings: ModelSettings = ModelSettings(),
     val chatModelNotice: String? = null,
+    val connectionDetail: String? = null,
+    val streamingReply: String = "",
+    val openClawTools: List<OpenClawToolEvent> = emptyList(),
+    val openClawNotice: String? = null,
+    val openClawSessionReady: Boolean = false,
 ) {
-    val serverHistoryAvailable: Boolean get() = backend == AssistantBackend.HERMES &&
+    val serverHistoryAvailable: Boolean get() = backend == AssistantBackend.OPENCLAW ||
         personas.none { it.backend == backend && it !in Persona.defaults }
 
     val sessionId: String? get() = selectedSession?.id
@@ -92,6 +98,7 @@ internal class ChatViewModel(
     private val personaStore: PersonaStore? = null,
     initialPersonaId: String? = null,
     private val savePersonaSelection: (Persona) -> Unit = {},
+    private val openClawIdentity: () -> OpenClawIdentity = lazy { OpenClawIdentity.generate() }::value,
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
@@ -114,7 +121,7 @@ internal class ChatViewModel(
 
     init {
         try {
-            activeStore().load()?.let { applyConnection(it, createAssistant(it)) }
+            activeStore().load()?.let { applyConnection(it, restoreAssistant(it, initialPersona)) }
         } catch (_: Exception) {
             mutableState.value = initialState.copy(error = "Could not restore your connection. Enter it again in Settings.")
         }
@@ -125,7 +132,7 @@ internal class ChatViewModel(
         mutableState.value = mutableState.value.copy(draft = text, usageAccessRequested = false, usageShareRequested = false)
     }
 
-    fun canManageModels(): Boolean = assistant is HermesGatewayAssistant
+    fun canManageModels(): Boolean = assistant is HermesGatewayAssistant || assistant is OpenClawAssistant
 
     fun savedToken(): String? = credentials?.token
 
@@ -178,8 +185,8 @@ internal class ChatViewModel(
         val scope = sessionScope ?: return
         val current = state.value.profileHistory
         if (current.loading || current.unsupported) return
-        val gateway = assistant as? HermesGatewayAssistant
-        if (gateway == null || !state.value.serverHistoryAvailable) {
+        val gateway = assistant
+        if ((gateway !is HermesGatewayAssistant && gateway !is OpenClawAssistant) || !state.value.serverHistoryAvailable) {
             updateProfileHistory(current.copy(unsupported = true))
             return
         }
@@ -188,13 +195,17 @@ internal class ChatViewModel(
         updateProfileHistory(current.copy(loading = true, error = null))
         profileHistoryJob = viewModelScope.launch {
             try {
-                val page = gateway.listStoredChats(cursor)
+                val page = when (gateway) {
+                    is OpenClawAssistant -> gateway.listStoredChats(cursor)
+                    is HermesGatewayAssistant -> gateway.listStoredChats(cursor)
+                    else -> error("Server history unavailable")
+                }
                 check(cursor == null || cursor != page.nextCursor)
-                val localIds = sessions.gatewayIds(scope)
                 val previous = profileChats.takeUnless { cursor == null }.orEmpty()
                 profileChats = (previous + page.chats).distinctBy { it.id }
                 updateProfileHistory(ProfileHistory(
-                    chats = profileChats.withoutLocalMatches(localIds),
+                    chats = if (gateway is OpenClawAssistant) profileChats
+                        else profileChats.withoutLocalMatches(sessions.gatewayIds(scope)),
                     nextCursor = page.nextCursor,
                     loaded = true,
                 ))
@@ -217,7 +228,7 @@ internal class ChatViewModel(
 
     private fun refreshProfileMatches(scope: String) {
         val history = state.value.profileHistory
-        if (profileChats.isEmpty()) return
+        if (profileChats.isEmpty() || assistant is OpenClawAssistant) return
         try {
             updateProfileHistory(history.copy(chats = profileChats.withoutLocalMatches(sessions.gatewayIds(scope))))
         } catch (_: Exception) {
@@ -235,14 +246,19 @@ internal class ChatViewModel(
 
     fun loadProfileTranscript() {
         val current = state.value.profileTranscript ?: return
-        val gateway = assistant as? HermesGatewayAssistant ?: return
+        val gateway = assistant
+        if (gateway !is HermesGatewayAssistant && gateway !is OpenClawAssistant) return
         if (current.loading || current.unsupported ||
             current.messages.isNotEmpty() && current.nextCursor == null && current.error == null
         ) return
         updateProfileTranscript(current.copy(loading = true, error = null))
         profileTranscriptJob = viewModelScope.launch {
             try {
-                val page = gateway.readStoredTranscript(current.chat.id, current.nextCursor)
+                val page = when (gateway) {
+                    is OpenClawAssistant -> gateway.readStoredTranscript(current.chat.id, current.nextCursor)
+                    is HermesGatewayAssistant -> gateway.readStoredTranscript(current.chat.id, current.nextCursor)
+                    else -> error("Server history unavailable")
+                }
                 check(page.reset || current.nextCursor == null || current.nextCursor != page.nextCursor)
                 updateProfileTranscript(current.copy(
                     messages = page.messages + current.messages.takeUnless { page.reset }.orEmpty(),
@@ -324,6 +340,10 @@ internal class ChatViewModel(
             usageShareRequested = false,
             notificationRequest = null,
             chatModelNotice = null,
+            streamingReply = "",
+            openClawTools = emptyList(),
+            openClawNotice = null,
+            openClawSessionReady = assistant is OpenClawAssistant && gatewaySessionId != null,
             modelSettings = ModelSettings(),
             error = session?.pendingDraft?.let {
                 "A previous send didn’t finish in Ada. Check whether any requested action happened before sending again."
@@ -356,16 +376,18 @@ internal class ChatViewModel(
             mutableState.value = state.value.copy(connection = HermesConnectionStatus.CHECKING)
         }
         connectionCheck = viewModelScope.launch {
+            var detail: String? = null
             val status = try {
                 active.checkConnection()
                 active.confirmedConnectionStatus()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                detail = (failure as? OpenClawException)?.message
                 failure.connectionStatus()
             }
             if (assistant === active && !state.value.sending) {
-                mutableState.value = state.value.copy(connection = status)
+                mutableState.value = state.value.copy(connection = status, connectionDetail = detail)
             }
         }
     }
@@ -387,7 +409,10 @@ internal class ChatViewModel(
     }
 
     private fun releaseIdleGateway() {
-        val gateway = assistant as? HermesGatewayAssistant ?: return
+        val gateway = assistant as? AutoCloseable ?: return
+        if (assistant is OpenClawAssistant &&
+            (state.value.modelSettings.busy || profileHistoryJob?.isActive == true || profileTranscriptJob?.isActive == true)
+        ) return
         gateway.close()
         if (state.value.connection in setOf(HermesConnectionStatus.CONNECTED, HermesConnectionStatus.CHECKING)) {
             mutableState.value = state.value.copy(connection = HermesConnectionStatus.UNVERIFIED)
@@ -395,7 +420,11 @@ internal class ChatViewModel(
     }
 
     fun loadModels(refresh: Boolean = false) = runModelOperation("Loading models…") { gateway, session, settings ->
-        val catalog = gateway.listModels(session, refresh)
+        val catalog = when (gateway) {
+            is OpenClawAssistant -> gateway.listModels(session, refresh)
+            is HermesGatewayAssistant -> gateway.listModels(session, refresh)
+            else -> error("Model management unavailable")
+        }
         settings.copy(
             catalog = catalog,
             selected = settings.selected?.takeIf { id -> catalog.models.any { it.id == id } }
@@ -415,11 +444,11 @@ internal class ChatViewModel(
     }
 
     fun testSelectedModel() = withSelectedModel("Testing the selected model…") { gateway, _, settings, model ->
-        settings.copy(status = gateway.testModel(model).message, confirmDefault = false, chatConfirmation = null)
+        settings.copy(status = (gateway as HermesGatewayAssistant).testModel(model).message, confirmDefault = false, chatConfirmation = null)
     }
 
     fun setSelectedDefault() = withSelectedModel("Saving the default model…") { gateway, _, settings, model ->
-        if (gateway.setDefaultModel(model, settings.confirmDefault)) {
+        if ((gateway as HermesGatewayAssistant).setDefaultModel(model, settings.confirmDefault)) {
             settings.copy(
                 catalog = settings.catalog?.copy(defaultModel = model),
                 status = "${model.display} is the default for new chats.",
@@ -434,8 +463,12 @@ internal class ChatViewModel(
     }
 
     fun setSelectedChatModel() = withSelectedModel("Switching this chat’s model…") { gateway, session, settings, model ->
-        val result = if (session == null) HermesModelSwitch.Unconfirmed
-            else gateway.setChatModel(session, model, settings.chatConfirmation)
+        val result = when {
+            session == null -> HermesModelSwitch.Unconfirmed
+            gateway is HermesGatewayAssistant -> gateway.setChatModel(session, model, settings.chatConfirmation)
+            gateway is OpenClawAssistant && gateway.setChatModel(session, model) -> HermesModelSwitch.Applied
+            else -> HermesModelSwitch.Unconfirmed
+        }
         when (result) {
             HermesModelSwitch.Applied -> settings.copy(
                 catalog = settings.catalog?.copy(currentModel = model),
@@ -458,7 +491,7 @@ internal class ChatViewModel(
 
     private fun withSelectedModel(
         progress: String,
-        operation: suspend (HermesGatewayAssistant, String?, ModelSettings, HermesModelId) -> ModelSettings,
+        operation: suspend (Assistant, String?, ModelSettings, HermesModelId) -> ModelSettings,
     ) = runModelOperation(progress) { gateway, session, settings ->
         val model = settings.selected
         if (model == null || settings.catalog?.models?.any { it.id == model && it.selectable } != true) settings
@@ -467,9 +500,10 @@ internal class ChatViewModel(
 
     private fun runModelOperation(
         progress: String,
-        operation: suspend (HermesGatewayAssistant, String?, ModelSettings) -> ModelSettings,
+        operation: suspend (Assistant, String?, ModelSettings) -> ModelSettings,
     ) {
-        val gateway = assistant as? HermesGatewayAssistant ?: return
+        val gateway = assistant
+        if (gateway !is HermesGatewayAssistant && gateway !is OpenClawAssistant) return
         val current = state.value
         val settings = current.modelSettings
         if (current.sending || settings.busy) return
@@ -484,13 +518,17 @@ internal class ChatViewModel(
                 settings.copy(
                     confirmDefault = false,
                     chatConfirmation = null,
-                    status = if (failure is HermesAuthenticationException) "The server rejected the saved token."
-                        else "Ada couldn’t complete the model request. Check the server and try again.",
+                    status = when (failure) {
+                        is HermesAuthenticationException -> "The server rejected the saved token."
+                        is OpenClawException -> failure.message
+                        else -> "Ada couldn’t complete the model request. Check the server and try again."
+                    },
                 )
             }
             if (assistant === gateway && gatewaySessionId == session && state.value.modelSettings.busy) {
                 mutableState.value = state.value.copy(modelSettings = updated)
             }
+            if (!foreground && gateway is OpenClawAssistant) releaseIdleGateway()
         }
     }
 
@@ -531,7 +569,7 @@ internal class ChatViewModel(
         val persona = previous.personas.firstOrNull { it.id == id } ?: return "This persona is unavailable."
         try {
             val updated = activeStore(persona.backend).load()
-            val connection = updated?.let { createAssistant(it, persona) }
+            val connection = updated?.let { restoreAssistant(it, persona) }
             saveBackend(persona.backend)
             savePersonaSelection(persona)
             personaDrafts[previous.persona.id] = previous.draft
@@ -551,15 +589,21 @@ internal class ChatViewModel(
         val key = token.trim().ifEmpty {
             previous?.takeIf { it.endpoint == endpoint }?.token.orEmpty()
         }
-        if (previous?.endpoint == endpoint && previous.token == key) return null
+        if (assistant != null && previous?.endpoint == endpoint && previous.token == key) return null
 
-        val updated = HermesCredentials(endpoint, key)
+        val isOpenClaw = state.value.backend == AssistantBackend.OPENCLAW
+        val historyEndpoint = previous?.takeIf { isOpenClaw && it.token == key }?.let {
+            val trimmed = endpoint.trimEnd('/')
+            it.historyEndpoint?.takeIf { _ -> it.endpoint.trimEnd('/') == trimmed }
+                ?: it.endpoint.takeIf { old -> legacyOpenClawWebSocketEndpoint(old) == trimmed }
+        }
+        val updated = HermesCredentials(endpoint, key, historyEndpoint)
         val connection = try {
             createAssistant(updated)
         } catch (_: MalformedURLException) {
             return "Enter a secure server URL and API token."
         } catch (_: IllegalArgumentException) {
-            return "Enter a secure server URL and API token."
+            return if (isOpenClaw) openClawConnectionHelp else "Enter a secure server URL and API token."
         }
         try {
             activeStore().save(updated)
@@ -584,12 +628,19 @@ internal class ChatViewModel(
     private fun createAssistant(credentials: HermesCredentials, persona: Persona = state.value.persona): Assistant {
         val endpoint = credentials.endpoint
         if (persona.backend == AssistantBackend.OPENCLAW) {
-            val url = URL(endpoint)
-            val path = url.path.trimEnd('/')
-            require(url.userInfo == null && url.query == null && url.ref == null)
-            require(path.isEmpty() || path.endsWith("/v1/chat/completions"))
-            val chatUrl = if (path.isEmpty()) URL(url, "/v1/chat/completions") else URL(url, path)
-            return OpenClawAssistant(chatUrl, credentials.token, persona.systemInstruction)
+            val namespace = MessageDigest.getInstance("SHA-256")
+                .digest("${persona.id}:${credentials.chatScope()}".toByteArray(Charsets.UTF_8))
+                .take(16).joinToString("") { "%02x".format(it) }
+            return OpenClawAssistant(
+                endpoint, credentials.token, openClawIdentity, "ada-$namespace", gatewayClient, persona.systemInstruction,
+                onConnectionLost = { gateway ->
+                    viewModelScope.launch {
+                        if (assistant === gateway && !gateway.hasOpenConnection && !state.value.sending &&
+                            state.value.connection == HermesConnectionStatus.CONNECTED
+                        ) mutableState.value = state.value.copy(connection = HermesConnectionStatus.UNVERIFIED)
+                    }
+                },
+            )
         }
         if (endpoint.startsWith("https://")) {
             val url = URL(endpoint)
@@ -614,6 +665,13 @@ internal class ChatViewModel(
                 }
             },
         )
+    }
+
+    private fun restoreAssistant(credentials: HermesCredentials, persona: Persona): Assistant? {
+        if (persona.backend == AssistantBackend.OPENCLAW && legacyOpenClawWebSocketEndpoint(credentials.endpoint) != null) {
+            return null
+        }
+        return createAssistant(credentials, persona)
     }
 
     private fun applyConnection(
@@ -642,6 +700,7 @@ internal class ChatViewModel(
             persona = persona,
             personas = state.value.personas,
             endpoint = updated?.endpoint,
+            connectionDetail = openClawConnectionHelp.takeIf { persona.backend == AssistantBackend.OPENCLAW && updated != null && connection == null },
             connection = if (updated == null) HermesConnectionStatus.NOT_CONFIGURED else HermesConnectionStatus.UNVERIFIED,
             draft = draft,
         )
@@ -738,9 +797,13 @@ internal class ChatViewModel(
             draft = "",
             sending = true,
             chatModelNotice = null,
+            streamingReply = "",
+            openClawTools = emptyList(),
+            openClawNotice = null,
+            connectionDetail = null,
             error = null,
             connection = if (current.connection == HermesConnectionStatus.CONNECTED &&
-                (activeAssistant !is HermesGatewayAssistant || activeAssistant.hasOpenConnection)
+                activeAssistant.confirmedConnectionStatus() == HermesConnectionStatus.CONNECTED
             ) {
                 current.connection
             } else HermesConnectionStatus.CHECKING,
@@ -769,15 +832,33 @@ internal class ChatViewModel(
                 val onAccepted = {
                     mutableState.value = state.value.copy(replyAccepted = true, connection = HermesConnectionStatus.CONNECTED)
                 }
-                val reply = if (activeAssistant is HermesGatewayAssistant) {
-                    activeAssistant.replyInSession(outgoing, gatewaySessionId, onSession = { id ->
+                val reply = when (activeAssistant) {
+                    is HermesGatewayAssistant -> activeAssistant.replyInSession(outgoing, gatewaySessionId, onSession = { id ->
                         gatewaySessionId = id
                         saveTurn(current.messages, current.draft)
                     }, onAccepted = onAccepted, onModelStatus = { notice ->
                         mutableState.value = state.value.copy(chatModelNotice = notice, modelSettings = ModelSettings())
                     })
-                } else activeAssistant.reply(outgoing, onAccepted)
-                val completed = history + Message(Role.ASSISTANT, reply)
+                    is OpenClawAssistant -> activeAssistant.replyInSession(
+                        outgoing, checkNotNull(state.value.sessionId), { gatewaySessionId },
+                        onSession = { id ->
+                            gatewaySessionId = id
+                            saveTurn(current.messages, current.draft)
+                            mutableState.value = state.value.copy(openClawSessionReady = true, modelSettings = ModelSettings())
+                            updateProfileHistory(ProfileHistory())
+                        },
+                        onText = { mutableState.value = state.value.copy(streamingReply = it) },
+                        onTool = { event ->
+                            val tools = state.value.openClawTools
+                            val updated = if (tools.any { it.id == event.id }) tools.map { if (it.id == event.id) event else it }
+                                else (tools + event).takeLast(6)
+                            mutableState.value = state.value.copy(openClawTools = updated)
+                        },
+                        onAccepted = onAccepted,
+                    )
+                    else -> activeAssistant.reply(outgoing, onAccepted)
+                }
+                val completed = if (reply == null) history else history + Message(Role.ASSISTANT, reply)
                 val saveError = try {
                     saveTurn(completed)
                     null
@@ -788,6 +869,8 @@ internal class ChatViewModel(
                     messages = completed,
                     sending = false,
                     replyAccepted = false,
+                    streamingReply = "",
+                    openClawNotice = if (reply == null) "OpenClaw finished. Check the server transcript for any saved reply." else null,
                     connection = activeAssistant.confirmedConnectionStatus(),
                     error = saveError,
                 )
@@ -799,14 +882,17 @@ internal class ChatViewModel(
                     draft = current.draft,
                     sending = false,
                     replyAccepted = false,
-                    connection = if ((failure is ChatSaveException || failure is HermesTurnException && failure.gatewayResponded) &&
-                        (activeAssistant !is HermesGatewayAssistant || activeAssistant.hasOpenConnection)
+                    streamingReply = "",
+                    connection = if ((failure is ChatSaveException || failure is OpenClawException ||
+                            failure is HermesTurnException && failure.gatewayResponded) &&
+                        activeAssistant.confirmedConnectionStatus() == HermesConnectionStatus.CONNECTED
                     ) {
                         HermesConnectionStatus.CONNECTED
                     } else failure.connectionStatus(),
                     error = when (failure) {
                         is ChatSaveException -> "Ada couldn’t save this chat on this phone. Your message wasn’t sent."
                         is HermesTurnException -> failure.message
+                        is OpenClawException -> failure.message
                         is HermesAuthenticationException -> "The API token was rejected. Update it in Settings."
                         else -> "No reply received. Check your connection settings before sending again."
                     },
@@ -833,17 +919,36 @@ private fun Exception.isHistoryUnsupported(): Boolean =
     this is HermesHistoryUnsupported || this is HermesRpcRejected && code == -32601
 
 private fun Exception.historyError(fallback: String): String =
-    if (this is HermesAuthenticationException) "The API token was rejected. Update it in Settings." else fallback
+    when (this) {
+        is HermesAuthenticationException -> "The API token was rejected. Update it in Settings."
+        is OpenClawException -> message ?: fallback
+        else -> fallback
+    }
 
 private class ChatSaveException : Exception()
 
 private fun Assistant.confirmedConnectionStatus(): HermesConnectionStatus =
-    if (this is HermesGatewayAssistant && !hasOpenConnection) HermesConnectionStatus.UNVERIFIED
-    else HermesConnectionStatus.CONNECTED
+    when {
+        this is HermesGatewayAssistant && !hasOpenConnection -> HermesConnectionStatus.UNVERIFIED
+        this is OpenClawAssistant && !hasOpenConnection -> HermesConnectionStatus.UNVERIFIED
+        else -> HermesConnectionStatus.CONNECTED
+    }
 
-private fun Exception.connectionStatus() = if (this is HermesAuthenticationException) {
+private fun Exception.connectionStatus() = if (this is HermesAuthenticationException || this is OpenClawAuthenticationException) {
     HermesConnectionStatus.TOKEN_REJECTED
 } else HermesConnectionStatus.CHECK_FAILED
+
+internal const val openClawConnectionHelp =
+    "Enter a wss:// Gateway URL or ws://127.0.0.1 for local testing, and a Gateway token."
+
+private fun legacyOpenClawWebSocketEndpoint(endpoint: String): String? {
+    val websocket = when {
+        endpoint.startsWith("https://") -> "wss://" + endpoint.removePrefix("https://")
+        endpoint.startsWith("http://") -> "ws://" + endpoint.removePrefix("http://")
+        else -> return null
+    }.trimEnd('/').removeSuffix("/v1/chat/completions").trimEnd('/')
+    return runCatching { OpenClawAssistant.validateEndpoint(websocket) }.getOrNull()
+}
 
 internal const val CALL_DEMO_MESSAGE = "Hi, this is Ada. Your call demo is working."
 

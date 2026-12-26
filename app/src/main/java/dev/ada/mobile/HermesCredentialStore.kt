@@ -12,7 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-internal class HermesCredentials(val endpoint: String, val token: String)
+internal class HermesCredentials(val endpoint: String, val token: String, val historyEndpoint: String? = null)
 
 internal interface HermesCredentialStore {
     fun load(): HermesCredentials?
@@ -33,7 +33,7 @@ internal class AndroidHermesCredentialStore(context: Context, backend: Assistant
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
         val decrypted = cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP))
         val data = JSONObject(decrypted.toString(Charsets.UTF_8))
-        return HermesCredentials(data.getString("endpoint"), data.getString("token"))
+        return HermesCredentials(data.getString("endpoint"), data.getString("token"), data.nonEmptyString("historyEndpoint"))
     }
 
     override fun save(credentials: HermesCredentials) {
@@ -49,6 +49,7 @@ internal class AndroidHermesCredentialStore(context: Context, backend: Assistant
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val data = JSONObject().put("endpoint", credentials.endpoint).put("token", credentials.token)
+            .put("historyEndpoint", credentials.historyEndpoint)
         val encrypted = cipher.doFinal(data.toString().toByteArray(Charsets.UTF_8))
         val saved = preferences.edit()
             .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))

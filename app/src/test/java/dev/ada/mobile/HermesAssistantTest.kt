@@ -14,15 +14,12 @@ import org.junit.Test
 
 class HermesAssistantTest {
     @Test
-    fun sendsAdaAsTheSystemIdentityWithTheSavedConversation() = verifySystemMessage(ADA_IDENTITY, openClaw = false)
+    fun sendsAdaAsTheSystemIdentityWithTheSavedConversation() = verifySystemMessage(ADA_IDENTITY)
 
     @Test
-    fun sendsCustomSystemInstructionsToOpenClaw() = verifySystemMessage("Reply as a concise planner.", openClaw = true)
+    fun sendsCustomSystemInstructionsToHermesHttp() = verifySystemMessage("Explain as a tutor.")
 
-    @Test
-    fun sendsCustomSystemInstructionsToHermesHttp() = verifySystemMessage("Explain as a tutor.", openClaw = false)
-
-    private fun verifySystemMessage(instruction: String, openClaw: Boolean) {
+    private fun verifySystemMessage(instruction: String) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
@@ -36,8 +33,7 @@ class HermesAssistantTest {
                         sslSocketFactory = clientTls.sslSocketFactory()
                     }
             })
-            val assistant = if (openClaw) OpenClawAssistant(endpoint, "test-key", instruction)
-            else HermesAssistant(endpoint, "test-key", instruction)
+            val assistant = HermesAssistant(endpoint, "test-key", instruction)
             val history = listOf(
                 Message(Role.USER, "What is your name?"),
                 Message(Role.ASSISTANT, "Wingman"),

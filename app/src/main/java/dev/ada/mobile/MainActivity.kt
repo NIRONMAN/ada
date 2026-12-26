@@ -89,12 +89,14 @@ class MainActivity : ComponentActivity() {
                 val alerts = AdaAlerts(applicationContext)
                 val usage = AppUsageReport(applicationContext)
                 val assistantPreferences = getSharedPreferences("assistant_selection", MODE_PRIVATE)
+                val openClawIdentity = lazy { OpenClawIdentity.load(applicationContext) }
                 ChatViewModel(
                     AndroidHermesCredentialStore(applicationContext),
                     AndroidChatSessionStore(applicationContext),
                     readAppUsage = usage::today,
                     hasUsageAccess = usage::hasUsageAccess,
                     openClawStore = AndroidHermesCredentialStore(applicationContext, AssistantBackend.OPENCLAW),
+                    openClawIdentity = openClawIdentity::value,
                     initialBackend = AssistantBackend.entries.firstOrNull {
                         it.name == assistantPreferences.getString("backend", null)
                     } ?: AssistantBackend.HERMES,
@@ -371,11 +373,12 @@ private fun AdaScreen(
                         backend = state.backend,
                         onSwitch = chat::switchBackend,
                         modelManagement = if (chat.canManageModels()) {
-                            { HermesModelSettings(chat, state) }
+                            { ChatModelSettings(chat, state) }
                         } else null,
                         modelRequestBusy = state.modelSettings.busy,
                         savedEndpoint = state.endpoint,
                         connection = state.connection,
+                        connectionDetail = state.connectionDetail,
                         onCheck = { chat.checkHermes() },
                         onRevealToken = chat::savedToken,
                         onForget = chat::forgetHermes,
@@ -559,7 +562,7 @@ private fun ChatScreen(
             }
         } else {
             key(state.sessionId) {
-                ChatTranscript(state.messages, state.sending, Modifier.weight(1f).fillMaxWidth())
+                ChatTranscript(state.messages, state.sending, Modifier.weight(1f).fillMaxWidth(), state.streamingReply)
             }
         }
 
@@ -579,7 +582,15 @@ private fun ChatScreen(
             }
         }
 
-        state.chatModelNotice?.let { notice ->
+        if (state.openClawTools.isNotEmpty()) {
+            Column(Modifier.heightIn(max = 112.dp).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }) {
+                state.openClawTools.forEach { tool ->
+                    Text("${tool.name} · ${tool.status}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        (state.chatModelNotice ?: state.openClawNotice)?.let { notice ->
             Text(
                 notice,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -615,7 +626,7 @@ private fun ChatScreen(
 }
 
 @Composable
-private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: Modifier) {
+private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: Modifier, streamingReply: String = "") {
     val listState = rememberLazyListState()
     val itemCount = messages.size + if (sending) 1 else 0
     var previousItemCount by remember { mutableIntStateOf(itemCount) }
@@ -638,7 +649,11 @@ private fun ChatTranscript(messages: List<Message>, sending: Boolean, modifier: 
     ) {
         items(count = itemCount, key = { itemCount - 1 - it }) { position ->
             val index = itemCount - 1 - position
-            if (index == messages.size) TypingIndicator() else MessageBubble(messages[index])
+            when {
+                index < messages.size -> MessageBubble(messages[index])
+                streamingReply.isNotBlank() -> MessageBubble(Message(Role.ASSISTANT, streamingReply))
+                else -> TypingIndicator()
+            }
         }
     }
 }
@@ -847,6 +862,7 @@ private fun AdaSettings(
     modelRequestBusy: Boolean,
     savedEndpoint: String?,
     connection: HermesConnectionStatus,
+    connectionDetail: String?,
     onCheck: () -> Unit,
     onRevealToken: () -> String?,
     onForget: () -> String?,
@@ -886,21 +902,31 @@ private fun AdaSettings(
         AssistantSelector(backend, !sending && !modelRequestBusy) { error = onSwitch(it) }
         SettingsSection(
             "${backend.label} connection", R.drawable.ic_link,
-            initiallyOpen = savedEndpoint == null && !updatesFirst,
-            summary = { ConnectionLabel(connection, backend) },
+            initiallyOpen = (savedEndpoint == null || connectionDetail != null) && !updatesFirst,
+            summary = {
+                Column {
+                    ConnectionLabel(connection, backend)
+                    connectionDetail?.let {
+                        Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                }
+            },
         ) {
             Text(
                 "Ada stores your ${backend.label} URL and token securely on this phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (backend == AssistantBackend.OPENCLAW) {
+                Text(openClawConnectionHelp, style = MaterialTheme.typography.bodyMedium)
+            }
             OutlinedTextField(
                 value = endpoint,
                 onValueChange = { endpoint = it; error = null },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                label = { Text("Server URL") },
-                placeholder = { Text(if (backend == AssistantBackend.HERMES) "wss://assistant.example.com" else "https://assistant.example.com") },
+                label = { Text(if (backend == AssistantBackend.OPENCLAW) "Gateway WebSocket URL" else "Server URL") },
+                placeholder = { Text("wss://assistant.example.com") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 singleLine = true,
             )
@@ -1001,7 +1027,7 @@ private fun AdaSettings(
 }
 
 @Composable
-private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
+private fun ChatModelSettings(chat: ChatViewModel, state: ChatState) {
     val settings = state.modelSettings
     val catalog = settings.catalog
     val selected = catalog?.models?.firstOrNull { it.id == settings.selected }
@@ -1023,20 +1049,22 @@ private fun HermesModelSettings(chat: ChatViewModel, state: ChatState) {
         }
         selected?.let { model ->
             Text(model.availability.label, style = MaterialTheme.typography.bodyMedium)
-            Button(
-                onClick = chat::testSelectedModel,
-                enabled = enabled && model.selectable,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Test model") }
-            OutlinedButton(
-                onClick = chat::setSelectedDefault,
-                enabled = enabled && model.selectable && catalog?.defaultModel != model.id,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (settings.confirmDefault) "Confirm default" else "Set as default") }
-            if (catalog?.currentModel != null) {
+            if (state.backend == AssistantBackend.HERMES) {
+                Button(
+                    onClick = chat::testSelectedModel,
+                    enabled = enabled && model.selectable,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Test model") }
+                OutlinedButton(
+                    onClick = chat::setSelectedDefault,
+                    enabled = enabled && model.selectable && catalog?.defaultModel != model.id,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (settings.confirmDefault) "Confirm default" else "Set as default") }
+            }
+            if (catalog?.currentModel != null || state.openClawSessionReady) {
                 OutlinedButton(
                     onClick = chat::setSelectedChatModel,
-                    enabled = enabled && model.selectable && catalog.currentModel != model.id,
+                    enabled = enabled && model.selectable && catalog?.currentModel != model.id,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (settings.chatConfirmation != null) "Confirm chat model" else "Use in this chat") }
             }

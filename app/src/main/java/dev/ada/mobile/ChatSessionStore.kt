@@ -28,7 +28,7 @@ internal interface ChatSessionStore {
 }
 
 internal fun HermesCredentials.chatScope(): String = MessageDigest.getInstance("SHA-256")
-    .digest("$endpoint\u0000$token".toByteArray(Charsets.UTF_8))
+    .digest("${historyEndpoint ?: endpoint}\u0000$token".toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it) }
 
 internal class AndroidChatSessionStore(context: Context) : SQLiteOpenHelper(context, "chats.db", null, 1), ChatSessionStore {

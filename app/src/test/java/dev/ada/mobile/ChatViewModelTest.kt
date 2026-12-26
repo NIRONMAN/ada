@@ -191,8 +191,8 @@ class ChatViewModelTest {
         assertEquals(AssistantBackend.OPENCLAW, selected)
         assertEquals("", chat.state.value.draft)
         assertTrue(chat.state.value.messages.isEmpty())
-        assertNotNull(chat.connectHermes("http://198.51.100.1:18789", "claw-key"))
-        assertNull(chat.connectHermes("http://127.0.0.1:18789", "claw-key"))
+        assertNotNull(chat.connectHermes("ws://198.51.100.1:18789", "claw-key"))
+        assertNull(chat.connectHermes("ws://127.0.0.1:18789", "claw-key"))
         chat.editDraft("OpenClaw draft")
         assertEquals("claw-key", openClaw.credentials?.token)
         assertEquals("hermes-key", hermes.credentials?.token)
@@ -206,7 +206,27 @@ class ChatViewModelTest {
 
         val restored = ChatViewModel(hermes, sessions, openClawStore = openClaw, initialBackend = selected)
         assertEquals(AssistantBackend.OPENCLAW, restored.state.value.backend)
-        assertEquals("http://127.0.0.1:18789", restored.state.value.endpoint)
+        assertEquals("ws://127.0.0.1:18789", restored.state.value.endpoint)
+    }
+
+    @Test
+    fun replacingTheLegacyOpenClawUrlKeepsLocalHistoryForTheSameGatewayAndToken() {
+        val saved = HermesCredentials("https://claw.example.test/v1/chat/completions", "fixture-key")
+        val openClaw = MemoryStore().apply { save(saved) }
+        val sessions = MemorySessions()
+        val transcript = listOf(Message(Role.USER, "An older chat"))
+        sessions.save("openclaw:${saved.chatScope()}", ChatSession(ChatSessionSummary("old-id", "Older"), transcript, gatewayId = null))
+        val chat = ChatViewModel(MemoryStore(), sessions, openClawStore = openClaw, initialBackend = AssistantBackend.OPENCLAW)
+        assertEquals(transcript, chat.state.value.messages)
+        assertNotNull(chat.state.value.connectionDetail)
+        assertNotNull(chat.connectHermes(saved.endpoint, saved.token))
+        assertNull(chat.connectHermes("wss://claw.example.test", saved.token))
+        assertEquals(transcript, chat.state.value.messages)
+        assertFalse(chat.state.value.openClawSessionReady)
+        val restored = ChatViewModel(MemoryStore(), sessions, openClawStore = openClaw, initialBackend = AssistantBackend.OPENCLAW)
+        assertEquals(transcript, restored.state.value.messages)
+        assertNull(restored.connectHermes("wss://another.example.test", saved.token))
+        assertTrue(restored.state.value.messages.isEmpty())
     }
 
     @Test

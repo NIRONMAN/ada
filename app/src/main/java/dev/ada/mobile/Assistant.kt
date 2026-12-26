@@ -27,19 +27,14 @@ internal const val ADA_IDENTITY = "You are Ada, the assistant in the Ada Android
 
 class HermesAssistant(endpoint: URL, token: String, systemInstruction: String = ADA_IDENTITY) : Assistant by ChatCompletionsAssistant(endpoint, token, "hermes-agent", systemInstruction)
 
-internal class OpenClawAssistant(endpoint: URL, token: String, systemInstruction: String = ADA_IDENTITY) : Assistant by
-    ChatCompletionsAssistant(endpoint, token, "openclaw/default", systemInstruction, allowLoopback = true)
-
 private class ChatCompletionsAssistant(
     private val endpoint: URL,
     private val token: String,
     private val model: String,
     private val systemInstruction: String,
-    allowLoopback: Boolean = false,
 ) : Assistant {
     init {
-        val local = allowLoopback && endpoint.protocol == "http" && endpoint.host == "127.0.0.1"
-        require((endpoint.protocol == "https" || local) && endpoint.host.isNotBlank() &&
+        require(endpoint.protocol == "https" && endpoint.host.isNotBlank() &&
             endpoint.userInfo == null && endpoint.query == null && endpoint.ref == null)
         require(token.isNotBlank() && token.none { it.isWhitespace() || it.isISOControl() })
     }
