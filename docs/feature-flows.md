@@ -1,0 +1,48 @@
+# Ada feature flows
+
+## Assistant-driven phone actions
+
+1. The user sends a message from Ada. An Actions shortcut or voice dictation can fill the editable draft before the user sends it.
+2. Ada sends the message to the selected assistant, Hermes first, and advertises the available Ada tool definitions as structured data. An adapter can attach definitions to a turn or register them for its session, depending on the transport. Ada declares only the tools it implements and provides typed argument schemas.
+3. The assistant decides whether to answer directly or return a structured tool call. For a flashlight request, it can select `set_flashlight` with `enabled: true` or `enabled: false`, or omit `enabled` to toggle. Ada owns this tool definition and executor in its shared phone tool catalog.
+4. Ada validates the call against the tool list associated with the active turn, checks the arguments and call ID, checks Android permissions and capabilities, and requests user confirmation where appropriate. Ada executes the action on the phone. Retrying the same call ID returns the previous result without running the action again.
+5. Ada sends the structured device result back to the same assistant turn, correlated with the tool call ID. It distinguishes confirmed success, handoff, unavailable, denied, and unconfirmed outcomes as applicable. The assistant can then respond using the actual result, which Ada also makes visible to the user.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Ada
+    participant Assistant as Hermes or selected assistant
+    participant Android
+
+    User->>Ada: Send message
+    Ada->>Assistant: Message and Ada tool definitions
+    Assistant-->>Ada: Structured tool call with arguments and ID
+    Ada->>Android: Execute validated action after required checks
+    Android-->>Ada: State confirmation, handoff, or failure
+    Ada->>Assistant: Structured result for the same call ID
+    Assistant-->>Ada: Reply based on the result
+    Ada-->>User: Show reply and device outcome
+```
+
+Ada implements the flashlight round trip on the Hermes WebSocket gateway through the [Ada Phone relay plugin](../server/ada-phone). Ada advertises its catalog to the plugin before submitting the message. Hermes's registered tool uses a per-turn correlation value to relay a structured call. Ada validates the session and turn, executes the shared tool, shows the Android result in chat, and sends it back to the waiting Hermes tool handler. A turn can execute one flashlight call. The OpenClaw WebSocket adapter uses the [Ada Phone plugin for OpenClaw](../server/ada-openclaw-phone) to offer the same tool. The gateway relays calls through an authenticated socket scoped to the same session and turn. Both transports invoke the shared Android executor. The **Toggle flashlight** shortcut requests a toggle, which reverses the Android-confirmed starting state. Hermes HTTPS Chat Completions remains a chat-only transport.
+
+## Current feature flows
+
+| Feature | Current path | Assistant-driven tool status |
+| --- | --- | --- |
+| Text chat | Ada sends the message through the selected Hermes or OpenClaw adapter and renders the reply. | The Hermes WebSocket adapter advertises Ada’s catalog and returns client tool results. |
+| Dictation and Actions sheet | Android speech recognition supplies editable text. Action suggestions also fill the draft. Send selects the applicable chat or local path. | These are input controls. Sending starts the normal assistant turn. |
+| Flashlight on/off | Send a typed request or an Actions draft. The selected assistant can call the shared tool. Ada invokes Android and reports the confirmed state or failure. | Available with the corresponding relay plugin on Hermes and OpenClaw WebSocket gateways. |
+| Timer, alarm, reminder, and camera suggestions | The shortcut fills an editable draft. Sending uses ordinary assistant chat. | Ada provides no corresponding Android executor today. A future timer tool should report a Clock handoff unless Android confirms the timer started. |
+| App usage in chat | Ada detects the request, checks Android Usage Access, and reads and shares this data only after the user chooses **Share and send**. The assistant replies with that context. | This is a pre-send data-sharing flow. Any future assistant tool for it must retain the user’s explicit consent. |
+| Notification enrollment and delivery | The user opts in through chat or Settings. Ada registers with the authenticated Hermes notification plugin. Hermes sends via Firebase Cloud Messaging (FCM), then Android and Ada handle notification presentation. | Enrollment is a user-controlled operation. Delivery is an asynchronous Hermes feature using the notification integration. FCM acceptance alone does not confirm presentation on the phone. |
+| Incoming calls, scheduling, and escalation | Hermes dispatches an immediate or scheduled push. Ada checks device readiness and notification state, presents eligible calls, and uses local text-to-speech after the user answers. The Settings demo runs locally. | A server-scheduled push is separate from an in-turn Ada tool call. Scheduling, delivery, and answering have distinct outcomes. |
+| Goals, coaching, and motivational clips | Ada tracks selected-app usage and manual job application check-ins locally. When sharing is enabled, it syncs summaries to Hermes. Coaching updates use FCM, and a notification tap can open the local clip. | Goals controls are user-driven, and coaching runs asynchronously. Any future in-turn Goals tool must honor the existing data-sharing controls. |
+| Connections, personas, and model selection | The user chooses and configures an assistant or persona. Ada uses the selected adapter and calls backend configuration APIs when applicable. | These controls configure chat. They do not grant an assistant additional phone capabilities. |
+| Saved chats and server transcripts | Ada reads and manages its local histories. It requests server transcripts when the selected gateway supports them. | History navigation and management are app controls. |
+| Onboarding, appearance, and app updates | Android permission settings, Ada appearance preferences, and the Android installer are reached through explicit app controls. | These controls run through user interaction. |
+
+## Documentation for new or changed features
+
+Update the feature row whenever its flow changes. For each assistant-driven action, record which adapter and transport advertise the tool, the action name and argument schema, when Ada asks for permission or confirmation, how retries are handled, what Android can verify, and what result returns to the assistant. Link verification for the success and failure paths. For UI controls and asynchronous features, record the actual trigger, where execution happens, and how the user learns the outcome.

@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
                     AndroidHermesCredentialStore(applicationContext),
                     AndroidChatSessionStore(applicationContext),
                     readAppUsage = usage::today,
+                    phoneTools = PhoneTools(AndroidFlashlight(applicationContext)::execute),
                     hasUsageAccess = usage::hasUsageAccess,
                     openClawStore = AndroidHermesCredentialStore(applicationContext, AssistantBackend.OPENCLAW),
                     openClawIdentity = openClawIdentity::value,
@@ -613,7 +614,8 @@ private fun ChatScreen(
                 )
             }
         }
-        val needsSetup = state.endpoint == null && state.draft.isNotBlank() && parseCallDemo(state.draft) == null
+        val needsSetup = state.endpoint == null && state.draft.isNotBlank() &&
+            parseCallDemo(state.draft) == null
         if (needsSetup) {
             Text("Connect an assistant to send this draft.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -725,13 +727,12 @@ private fun ChatComposer(
                 ),
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (state.endpoint != null) {
-                    ActionSuggestions(
-                        enabled = enabled,
-                        onSelect = { onEdit(appendToDraft(state.draft, it)) },
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
+                ActionSuggestions(
+                    enabled = enabled,
+                    connected = state.endpoint != null,
+                    onSelect = { onEdit(appendToDraft(state.draft, it)) },
+                    modifier = Modifier.padding(start = 6.dp),
+                )
                 Spacer(Modifier.weight(1f))
                 key(state.endpoint, state.sessionId) {
                     VoiceInput(enabled) { onEdit(appendToDraft(state.draft, it)) }

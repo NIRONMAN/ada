@@ -1,0 +1,17 @@
+{
+  "id": "ada-phone",
+  "name": "Ada Phone",
+  "description": "Relay flashlight tool calls to the Ada Android client.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "set_flashlight"
+    ]
+  }
+}

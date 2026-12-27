@@ -10,6 +10,7 @@ Treat the user's control, privacy, and trust as core product requirements. Phone
 
 - Build the Android app in Kotlin with Jetpack Compose, ViewModel, and coroutines. Start with one Gradle app module.
 - Use a small assistant adapter interface. Verify that Hermes can send a structured phone action request and receive the result before settling the adapter contract.
+- Follow the [Ada feature flows](docs/feature-flows.md) for assistant-driven phone actions. Send the user message and structured Ada tool definitions to the selected assistant. The assistant selects the tool, Ada validates and executes the call on Android, and Ada returns the device result to the same assistant turn. Update the feature flow documentation whenever a feature is added or its behavior changes.
 - Keep phone action execution in Ada. Validate typed requests against supported actions, check device capabilities and permissions, and return the outcome for each action. Use request IDs to prevent duplicate execution on retries.
 - First milestone: turn on the flashlight from a Hermes text conversation and report the outcome confirmed by Android on a physical phone. Verify the unavailable flashlight path as well.
 - Add push-to-talk with a visible, editable transcript, then a timer handoff to Android Clock. Report the handoff unless Ada can verify that the timer started. Demonstrate the same action flow with a second assistant before expanding the action catalog.

@@ -1,5 +1,6 @@
 package dev.ada.mobile
 
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +10,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatViewModelTest {
+    @Test
+    fun phoneToolsValidateTypedArgumentsBeforeExecuting() = runTest {
+        val calls = mutableListOf<Boolean?>()
+        val tools = PhoneTools {
+            calls += it
+            PhoneToolResult("confirmed", "The flashlight is on.", true)
+        }
+        assertEquals("invalid_arguments", tools.execute("set_flashlight", JSONObject().put("enabled", "true")).status)
+        assertEquals("unsupported", tools.execute("unknown", JSONObject()).status)
+        assertEquals("confirmed", tools.execute("set_flashlight", JSONObject().put("enabled", true)).status)
+        assertEquals("confirmed", tools.execute("set_flashlight", JSONObject()).status)
+        assertEquals(listOf(true, null), calls)
+    }
+
     @Test
     fun delayedCallWithoutNotificationsShowsEnrollmentAndKeepsTheDraft() {
         val chat = ChatViewModel(MemoryStore(), MemorySessions()) { AdaCallReadiness.NOTIFICATIONS_OFF }

@@ -1,0 +1,8 @@
+# OpenClaw flashlight round trip · 2026-12-27
+
+- **Explain and diagram.** One **Toggle flashlight** shortcut fills the draft for either assistant. Ada advertises its shared tool catalog → OpenClaw selects `set_flashlight` → its gateway plugin relays the call to the paired Ada WebSocket → Android reports the resulting torch state → Ada sends the structured result back to OpenClaw → OpenClaw replies. Explicit on and off requests use the same tool.
+- **Test.** On the Redmi 4X, an isolated Ada installation sent the same shortcut twice to a separate OpenClaw 2026.12.15 gateway. The LED driver readings independently verified 0 → 100 → 0. The gateway chat history contained both confirmed Android tool results, and the assistant completed both replies. [Redmi chat](ada-flashlight/openclaw-redmi.png)
+- **Fix.** The first test stopped before inference because OpenClaw marked the external Codex harness degraded. The isolated gateway's direct OpenAI route resolved to GPT-5.6 Luna with low thinking and fast mode off. Both successful turns used that model, as shown by the gateway transcript. The production model configuration was preserved.
+- **Review and release.** All 77 Android unit tests, debug lint, release assembly and release lint checks passed. Both gateway relay tests passed. Enabled the plugin on the configured OpenClaw gateway and verified it advertised its RPC after restart. Reloaded the Hermes relay for the optional toggle argument. Installed and launched signed Ada v20 on the Redmi, removed the test app and gateway, and left the torch off.
+
+Codex GPT-6.2 Sol with low reasoning effort was used for implementation, Gradle, relay tests, and USB and gateway verification. No PR or public release was created.

@@ -42,6 +42,7 @@ internal class HermesGatewayAssistant(
     private val onNotificationRequest: (String) -> Unit = {},
     private val onConnectionLost: (HermesGatewayAssistant) -> Unit = {},
     private val systemInstruction: String = ADA_IDENTITY,
+    private val phoneTools: PhoneTools? = null,
 ) : Assistant, AutoCloseable {
     private val request = Request.Builder()
         .url(endpoint)
@@ -65,15 +66,16 @@ internal class HermesGatewayAssistant(
     }
 
     override suspend fun reply(history: List<Message>, onAccepted: () -> Unit): String =
-        turn(history, { storedSessionId }, { storedSessionId = it }, onAccepted) {}
+        turn(history, { storedSessionId }, { storedSessionId = it }, onAccepted, {}, {})
 
     suspend fun replyInSession(
         history: List<Message>,
         savedId: String?,
         onSession: (String) -> Unit,
         onModelStatus: (String) -> Unit = {},
+        onPhoneResult: (PhoneToolResult) -> Unit = {},
         onAccepted: () -> Unit,
-    ): String = turn(history, { savedId }, onSession, onAccepted, onModelStatus)
+    ): String = turn(history, { savedId }, onSession, onAccepted, onModelStatus, onPhoneResult)
 
     private suspend fun turn(
         history: List<Message>,
@@ -81,6 +83,7 @@ internal class HermesGatewayAssistant(
         onSession: (String) -> Unit,
         onAccepted: () -> Unit,
         onModelStatus: (String) -> Unit,
+        onPhoneResult: (PhoneToolResult) -> Unit,
     ): String = conversation.withLock {
         var stored = savedId()
         try {
@@ -91,7 +94,22 @@ internal class HermesGatewayAssistant(
                         stored = it
                     }
                 try {
-                    active.prompt(id, "${history.last().text}\n\n$systemInstruction", onAccepted, onFallback = onModelStatus)
+                    val phoneTurn = phoneTools?.let { tools ->
+                        val nonce = UUID.randomUUID().toString()
+                        try {
+                            active.rpc("$phonePlugin.arm", JSONObject()
+                                .put("session_id", id).put("turn", nonce)
+                                .put("tools", tools.definitions()), timeout = 8_000)
+                                .takeIf { it.optBoolean("ready") }?.let { nonce }
+                        } catch (_: HermesRpcRejected) {
+                            null
+                        }
+                    }
+                    val instruction = if (phoneTurn == null) systemInstruction else {
+                        "$systemInstruction\n${phoneToolInstructions(phoneTurn)}"
+                    }
+                    active.prompt(id, "${history.last().text}\n\n$instruction", onAccepted,
+                        onFallback = onModelStatus, phoneTurn = phoneTurn, onPhoneResult = onPhoneResult)
                 } catch (failure: HermesTurnException) {
                     val reason = failure.modelFailure ?: throw failure
                     val failed = failure.model ?: active.attachedModel ?: throw failure
@@ -473,6 +491,8 @@ internal class HermesGatewayAssistant(
             timeout: Long = 90_000L,
             isProbe: Boolean = false,
             onFallback: (String) -> Unit = {},
+            phoneTurn: String? = null,
+            onPhoneResult: (PhoneToolResult) -> Unit = {},
         ): String {
             try {
                 val params = JSONObject().put("session_id", session).put("text", text)
@@ -480,7 +500,7 @@ internal class HermesGatewayAssistant(
                 var accepted = false
                 try {
                     return withTimeoutOrNull(timeout) {
-                        awaitReply(id, session, isProbe, onFallback) {
+                        awaitReply(id, session, isProbe, onFallback, phoneTurn, onPhoneResult) {
                             accepted = true
                             onAccepted()
                         }
@@ -511,11 +531,14 @@ internal class HermesGatewayAssistant(
             session: String,
             isProbe: Boolean,
             onFallback: (String) -> Unit,
+            phoneTurn: String?,
+            onPhoneResult: (PhoneToolResult) -> Unit,
             onAccepted: () -> Unit,
         ): String {
             var receipt: JSONObject? = null
             var completion: JSONObject? = null
             var fallback: JSONObject? = null
+            var phoneCall: Pair<String, PhoneToolResult>? = null
             while (true) {
                 val frame = frames.receive()
                 if (frame.opt("id") == id) {
@@ -534,6 +557,28 @@ internal class HermesGatewayAssistant(
                     event.optString("session_id") == session
                 ) {
                     completion = event
+                }
+                if (phoneTurn != null && event?.optString("type") == "$phonePlugin.call" &&
+                    event.optString("session_id") == session
+                ) {
+                    val payload = event.optJSONObject("payload")
+                    val callId = payload?.nonEmptyString("call_id")
+                    if (payload?.optString("turn") == phoneTurn && callId != null) {
+                        val prior = phoneCall
+                        if (prior == null || prior.first == callId) {
+                            val outcome = prior?.second ?: checkNotNull(phoneTools).execute(
+                                payload.optString("name"), payload.optJSONObject("arguments") ?: JSONObject(),
+                            ).also {
+                                phoneCall = callId to it
+                                onPhoneResult(it)
+                            }
+                            val params = JSONObject().put("session_id", session).put("turn", phoneTurn)
+                                .put("call_id", callId).put("result", outcome.toJson())
+                            val result = JSONObject().put("jsonrpc", "2.0").put("id", ++nextId)
+                                .put("method", "$phonePlugin.result").put("params", params)
+                            if (!socket.send(result.toString())) throw HermesTransportException("Tool result was not sent")
+                        }
+                    }
                 }
                 if (event?.fallbackText() != null) fallback = event
                 val admissionId = receipt?.nonEmptyString("admission_id")
@@ -595,7 +640,8 @@ internal class HermesGatewayAssistant(
         private const val sessionRpcTimeout = 30_000L
         private const val probeTimeout = 12_000L
         private const val maxFallbackProbes = 3
-        private val turnEvents = setOf("message.complete", "plugin.ada-notifications.enable_requested")
+        private const val phonePlugin = "plugin.ada-phone"
+        private val turnEvents = setOf("message.complete", "plugin.ada-notifications.enable_requested", "$phonePlugin.call")
 
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)

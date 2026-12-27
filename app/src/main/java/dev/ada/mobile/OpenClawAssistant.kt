@@ -49,6 +49,7 @@ internal class OpenClawAssistant(
     private val sessionNamespace: String,
     httpClient: OkHttpClient = defaultClient,
     private val systemInstruction: String = ADA_IDENTITY,
+    private val phoneTools: PhoneTools? = null,
     private val onConnectionLost: (OpenClawAssistant) -> Unit = {},
 ) : Assistant, AutoCloseable {
     private val request = Request.Builder().url(validateEndpoint(endpoint)).build()
@@ -83,6 +84,7 @@ internal class OpenClawAssistant(
         onSession: (String) -> Unit,
         onText: (String) -> Unit = {},
         onTool: (OpenClawToolEvent) -> Unit = {},
+        onPhoneResult: (PhoneToolResult) -> Unit = {},
         onAccepted: () -> Unit,
     ): String? = withConnection { gateway ->
         gateway.requireMethod("chat.send")
@@ -99,7 +101,7 @@ internal class OpenClawAssistant(
             canonical
         }
         val prompt = history.last().text + instructionSuffix
-        gateway.turn(key, prompt, onText, onTool, onAccepted)
+        gateway.turn(key, prompt, onText, onTool, onPhoneResult, onAccepted)
     }
 
     suspend fun listModels(session: String?, refresh: Boolean): HermesModels = withConnection { gateway ->
@@ -351,13 +353,21 @@ internal class OpenClawAssistant(
             prompt: String,
             onText: (String) -> Unit,
             onTool: (OpenClawToolEvent) -> Unit,
+            onPhoneResult: (PhoneToolResult) -> Unit,
             onAccepted: () -> Unit,
         ): String? {
             subscribeToTools(key)
             val turn = TurnEvents(UUID.randomUUID().toString(), key)
+            val phoneTurn = phoneTools?.takeIf { phoneMethods.all(::supports) }?.let { tools ->
+                val params = JSONObject().put("sessionKey", key).put("turn", turn.id)
+                if (rpc("ada-phone.arm", JSONObject(params.toString()).put("tools", tools.definitions()))
+                        .optBoolean("ready")) params else null
+            }
+            val message = if (phoneTurn == null) prompt else "$prompt\n\n${phoneToolInstructions(turn.id)}"
+
             activeTurn = turn
             try {
-                val ack = rpc("chat.send", JSONObject().put("sessionKey", key).put("message", prompt)
+                val ack = rpc("chat.send", JSONObject().put("sessionKey", key).put("message", message)
                     .put("idempotencyKey", turn.id).put("deliver", false))
                 if (ack.optString("runId") != turn.id) {
                     throw OpenClawTransportException("OpenClaw returned an unexpected chat run.")
@@ -367,8 +377,24 @@ internal class OpenClawAssistant(
                 val completion = withTimeoutOrNull(180_000L) {
                     var finished = false
                     var finalText: String? = null
+                    var delivered = false
                     while (!finished) {
-                        val frame = turn.frames.receiveCatching().getOrNull() ?: throw disconnected()
+                        val frame = if (phoneTurn != null && !delivered) {
+                            withTimeoutOrNull(750) { turn.frames.receiveCatching().getOrNull() ?: throw disconnected() }
+                        } else turn.frames.receiveCatching().getOrNull() ?: throw disconnected()
+                        if (frame == null) {
+                            val scope = checkNotNull(phoneTurn)
+                            val call = rpc("ada-phone.poll", scope).optJSONObject("call") ?: continue
+                            val callId = call.nonEmptyString("callId") ?: continue
+                            val outcome = checkNotNull(phoneTools).execute(
+                                call.optString("name"), call.optJSONObject("arguments") ?: JSONObject(),
+                            )
+                            delivered = true
+                            onPhoneResult(outcome)
+                            rpc("ada-phone.result", JSONObject(scope.toString())
+                                .put("callId", callId).put("result", outcome.toJson()))
+                            continue
+                        }
                         val payload = frame.getJSONObject("payload")
                         if (frame.optString("event") != "chat") {
                             payload.optJSONObject("data")?.toolEvent()?.let(onTool)
@@ -411,6 +437,7 @@ internal class OpenClawAssistant(
     private data class CompletedTurn(val text: String?)
 
     companion object {
+        private val phoneMethods = listOf("ada-phone.arm", "ada-phone.poll", "ada-phone.result")
         private val defaultClient = OkHttpClient.Builder().connectTimeout(10, SECONDS).build()
         private val sessionIdPattern = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 

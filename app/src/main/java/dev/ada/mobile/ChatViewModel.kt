@@ -99,6 +99,7 @@ internal class ChatViewModel(
     initialPersonaId: String? = null,
     private val savePersonaSelection: (Persona) -> Unit = {},
     private val openClawIdentity: () -> OpenClawIdentity = lazy { OpenClawIdentity.generate() }::value,
+    private val phoneTools: PhoneTools? = null,
     private val callReadiness: () -> AdaCallReadiness = { AdaCallReadiness.UNAVAILABLE },
 ) : ViewModel() {
     private var assistant: Assistant? = null
@@ -633,6 +634,7 @@ internal class ChatViewModel(
                 .take(16).joinToString("") { "%02x".format(it) }
             return OpenClawAssistant(
                 endpoint, credentials.token, openClawIdentity, "ada-$namespace", gatewayClient, persona.systemInstruction,
+                phoneTools = phoneTools,
                 onConnectionLost = { gateway ->
                     viewModelScope.launch {
                         if (assistant === gateway && !gateway.hasOpenConnection && !state.value.sending &&
@@ -649,6 +651,7 @@ internal class ChatViewModel(
         return HermesGatewayAssistant(
             endpoint, credentials.token, gatewayClient,
             systemInstruction = persona.systemInstruction,
+            phoneTools = phoneTools,
             onNotificationRequest = { requestId ->
                 if (handledNotificationRequests.add(requestId)) {
                     mutableState.value = state.value.copy(notificationRequest = requestId)
@@ -809,6 +812,12 @@ internal class ChatViewModel(
             } else HermesConnectionStatus.CHECKING,
         )
         viewModelScope.launch {
+            var deviceResult: Message? = null
+            val showPhoneResult: (PhoneToolResult) -> Unit = { result ->
+                val message = Message(Role.ASSISTANT, result.message)
+                deviceResult = message
+                mutableState.value = state.value.copy(messages = history + message)
+            }
             try {
                 val usage = if (wantsUsage) readAppUsage() else null
                 if (wantsUsage && usage == null) {
@@ -833,7 +842,7 @@ internal class ChatViewModel(
                     mutableState.value = state.value.copy(replyAccepted = true, connection = HermesConnectionStatus.CONNECTED)
                 }
                 val reply = when (activeAssistant) {
-                    is HermesGatewayAssistant -> activeAssistant.replyInSession(outgoing, gatewaySessionId, onSession = { id ->
+                    is HermesGatewayAssistant -> activeAssistant.replyInSession(outgoing, gatewaySessionId, onPhoneResult = showPhoneResult, onSession = { id ->
                         gatewaySessionId = id
                         saveTurn(current.messages, current.draft)
                     }, onAccepted = onAccepted, onModelStatus = { notice ->
@@ -854,11 +863,13 @@ internal class ChatViewModel(
                                 else (tools + event).takeLast(6)
                             mutableState.value = state.value.copy(openClawTools = updated)
                         },
+                        onPhoneResult = showPhoneResult,
                         onAccepted = onAccepted,
                     )
                     else -> activeAssistant.reply(outgoing, onAccepted)
                 }
-                val completed = if (reply == null) history else history + Message(Role.ASSISTANT, reply)
+                val completed = history + listOfNotNull(deviceResult, reply?.let { Message(Role.ASSISTANT, it) }
+                    ?.takeUnless { it == deviceResult })
                 val saveError = try {
                     saveTurn(completed)
                     null
@@ -877,9 +888,11 @@ internal class ChatViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                val completedAction = deviceResult?.let { history + it }
+                completedAction?.let { saveBeforeSend(it) }
                 mutableState.value = state.value.copy(
-                    messages = current.messages,
-                    draft = current.draft,
+                    messages = completedAction ?: current.messages,
+                    draft = if (completedAction == null) current.draft else "",
                     sending = false,
                     replyAccepted = false,
                     streamingReply = "",

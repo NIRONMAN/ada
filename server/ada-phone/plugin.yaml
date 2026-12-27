@@ -1,0 +1,3 @@
+name: ada-phone
+version: "0.1.0"
+description: Relay Hermes tool calls to the Android device that opened the turn.

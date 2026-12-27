@@ -4,13 +4,15 @@ Ada is an Android client that lets personal AI assistants act on your phone. Ask
 
 ## How it works
 
-1. Choose a connected assistant and send a text or voice request.
-2. The assistant proposes a supported phone action. Ada validates it, checks Android permissions, and asks for confirmation when needed.
-3. Ada shows the outcome in the conversation. If Android hands a timer request off to the Clock app, Ada reports the handoff. If an action fails, Ada explains why when the device provides a reason.
+The target flow sends the user’s message and Ada’s available tool definitions to the selected assistant. The assistant chooses a tool and returns a structured call. Ada validates the call, executes it on the phone, and sends the device result back to the assistant.
+
+See [Ada feature flows](docs/feature-flows.md) for the architecture and the current path for each feature.
 
 ## Development status
 
 Ada has native text chat with editable Android voice dictation. Hermes text chat is configurable in the app. The first hardware milestone is a verified flashlight round trip on a physical Android phone.
+
+In chat, choose **Actions → Toggle flashlight**, then send the draft. You can also ask to turn the flashlight explicitly on or off. With the Ada Phone relay enabled on the selected assistant’s WebSocket gateway, the assistant selects Ada’s shared flashlight tool. Ada executes it on Android and sends the confirmed result back to the assistant.
 
 In **Settings → Appearance**, choose **System**, **Light**, or **Dark**. Ada follows Android by default and remembers your choice on this device.
 
@@ -40,6 +42,8 @@ Tap **Connect assistant** on the welcome screen or open **Menu → Settings**, t
 For OpenClaw 2026.12.15, choose **OpenClaw** in Settings and enter the Gateway’s `wss://` URL and its Gateway token. The URL must accept WebSocket upgrades and use a certificate trusted by Android. For local testing, Ada accepts `ws://127.0.0.1:<port>` when the Gateway is reachable on the phone’s loopback interface. Ada’s OpenClaw connection no longer requires `gateway.http.endpoints.chatCompletions.enabled`. If you used the HTTP integration, replace its URL in Settings. Using the same Gateway address and token keeps the local transcript. Its next send starts a new Gateway session.
 
 On first connection, OpenClaw may ask you to approve Ada’s device pairing. On the Gateway host, run `openclaw devices list`, approve Ada’s specific pending request with `openclaw devices approve <request-id>`, then select **Check connection** in Ada. Ada requests operator read and write scopes. See [Gateway pairing](https://docs.openclaw.ai/gateway/pairing) and [Gateway protocol](https://docs.openclaw.ai/gateway/protocol).
+
+For flashlight tool calls, install the [Ada Phone plugin for OpenClaw](server/ada-openclaw-phone) and restart the Gateway. Add the plugin directory to `plugins.load.paths`, enable `plugins.entries.ada-phone.enabled`, and allow `set_flashlight` if the agent uses a restrictive tool allowlist.
 
 OpenClaw streams replies and shows tool lifecycle updates as the Gateway reports them. Each chat uses a separate Gateway session. After starting a chat, choose **Settings → Models → Use in this chat** to select a model permitted by the Gateway. Under **Saved chats → Server**, you can read transcripts for the current Ada persona where the Gateway offers history access. Deleting a local chat removes its copy from the phone.
 
@@ -72,7 +76,7 @@ Manage server copies and chats started in other Hermes clients from Hermes itsel
 | Second assistant | The same phone action flow works with another backend. |
 | Competition release | An installable APK, setup instructions, a demo, and the Codex Evidence Pack. |
 
-The app uses Kotlin 2.1, Jetpack Compose, ViewModel, and coroutines in a single Gradle app module. The assistant adapter covers text chat. The phone-action contract will follow a verified structured Hermes request and result round trip.
+The app uses Kotlin 2.1, Jetpack Compose, ViewModel, and coroutines in a single Gradle app module. Ada owns the phone tool catalog and Android execution. The Hermes WebSocket adapter carries flashlight calls and results using the Ada Phone relay.
 
 See [AGENTS.md](AGENTS.md) for the project’s engineering and competition workflow.
 
@@ -166,6 +170,15 @@ required.
 [Android full-screen notifications](https://developer.android.com/develop/ui/compose/notifications/create-notification#urgent-message)
 
 ### Hermes Agent on Edith
+
+Install and enable the flashlight relay as the Hermes user. For a named profile, use that profile’s Hermes home and CLI when installing the plugin.
+
+```sh
+ssh edith 'install -d -m 700 ~/.hermes/plugins/ada-phone'
+scp server/ada-phone/{__init__.py,plugin.yaml} edith:.hermes/plugins/ada-phone/
+ssh edith '~/.local/bin/hermes plugins enable ada-phone'
+```
+
 
 The sender, Hermes plugin and skill are under [server/ada-notifications](server/ada-notifications).
 The installer runs on Edith as the Hermes user and uses Python 3 with pip.

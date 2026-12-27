@@ -14,8 +14,11 @@ import androidx.compose.ui.unit.dp
 
 private data class Suggestion(val label: String, val icon: Int, val prompt: String)
 
-private val suggestions = listOf(
-    Suggestion("Flashlight", R.drawable.ic_flashlight, "Turn on the flashlight."),
+private val flashlightSuggestions = listOf(
+    Suggestion("Toggle flashlight", R.drawable.ic_flashlight, "Toggle the flashlight."),
+)
+
+private val suggestions = flashlightSuggestions + listOf(
     Suggestion("Timer", R.drawable.ic_clock, "Set a timer for 5 minutes."),
     Suggestion("Alarm", R.drawable.ic_alarm, "Set an alarm for 7 AM tomorrow."),
     Suggestion("Reminder", R.drawable.ic_notification, "Help me set a reminder."),
@@ -25,7 +28,12 @@ private val suggestions = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ActionSuggestions(enabled: Boolean, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun ActionSuggestions(
+    enabled: Boolean,
+    connected: Boolean,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var open by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     FilledTonalButton(
@@ -50,7 +58,7 @@ internal fun ActionSuggestions(enabled: Boolean, onSelect: (String) -> Unit, mod
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Add to message", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                suggestions.chunked(2).forEach { pair ->
+                (if (connected) suggestions else flashlightSuggestions).chunked(2).forEach { pair ->
                     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { item ->
                             Surface(
