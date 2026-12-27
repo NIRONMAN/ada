@@ -16,7 +16,7 @@ class PhoneToolsTest {
                 86_400 -> PhoneToolResult("denied", "Set the timer in Clock.")
                 else -> PhoneToolResult("handed_off", "Check Clock.")
             }
-        }, { _, _ -> error("Unexpected alarm call") })
+        }, { _, _ -> error("Unexpected alarm call") }, { _, _ -> error("Unexpected reminder call") })
         fun duration(value: Any) = JSONObject().put("duration_seconds", value)
 
         val invalid = listOf(
@@ -36,10 +36,10 @@ class PhoneToolsTest {
     @Test
     fun validatesAlarmTimeBeforeHandoff() = runTest {
         val calls = mutableListOf<Pair<Int, Int>>()
-        val tools = PhoneTools({ error("Unexpected flashlight") }, { error("Unexpected timer") }) { hour, minute ->
+        val tools = PhoneTools({ error("Unexpected flashlight") }, { error("Unexpected timer") }, { hour, minute ->
             calls += hour to minute
             PhoneToolResult("handed_off", "Check Clock.")
-        }
+        }, { _, _ -> error("Unexpected reminder call") })
         fun time(hour: Any, minute: Any) = JSONObject().put("hour", hour).put("minute", minute)
         for (args in listOf(time(24, 0), time(7, 60), time(7, -1), time("7", 0),
             time(7.5, 0), time(7, 0).put("repeat", true), JSONObject().put("hour", 7))) {
@@ -51,10 +51,38 @@ class PhoneToolsTest {
     }
 
     @Test
+    fun validatesReminderBeforeDispatchAndPreservesDeviceOutcome() = runTest {
+        val calls = mutableListOf<Pair<String, java.time.LocalDateTime>>()
+        val tools = PhoneTools(
+            { error("Unexpected flashlight") },
+            { error("Unexpected timer") },
+            { _, _ -> error("Unexpected alarm") },
+            { text, time ->
+                calls += text to time
+                PhoneToolResult("denied", "Enable Ada reminders.")
+            },
+        )
+        fun reminder(text: Any, time: Any) = JSONObject().put("text", text).put("local_datetime", time)
+        val validTime = "2028-02-29T08:30"
+        for (args in listOf(
+            reminder(" ", validTime), reminder(42, validTime), reminder("x".repeat(121), validTime),
+            reminder("line\nline", validTime), reminder("Test", "2027-02-29T08:30"),
+            reminder("Test", "2028-02-29T24:00"), reminder("Test", "${validTime}Z"),
+            reminder("Test", validTime).put("repeat", true), JSONObject().put("text", "Test"),
+        )) {
+            assertEquals("invalid_arguments", tools.execute("set_reminder", args).status)
+        }
+        assertEquals(emptyList<Pair<String, java.time.LocalDateTime>>(), calls)
+        assertEquals("denied", tools.execute("set_reminder", reminder(" Test ", validTime)).status)
+        assertEquals(listOf("Test" to java.time.LocalDateTime.parse(validTime)), calls)
+    }
+
+    @Test
     fun sendsFullCatalogOnlyWhenGatewayCannotArmById() = runTest {
         val tools = PhoneTools(
             { error("Unexpected execution") },
             { error("Unexpected execution") },
+            { _, _ -> error("Unexpected execution") },
             { _, _ -> error("Unexpected execution") },
         )
         val requests = mutableListOf<JSONObject>()

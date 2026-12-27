@@ -12,6 +12,7 @@
 | --- | --- |
 | **Control your flashlight** | Ask Hermes or OpenClaw to turn it on, turn it off, or toggle it. Ada reports the state Android confirms. |
 | **Set a timer or alarm** | Ask for a five-minute timer or a one-time alarm for the next 7 AM. Ada opens a compatible Clock app with the request. Check Clock to confirm it. |
+| **Set a reminder** | Ask Ada to remind you about something at a future local date and time. Ada schedules a one-time notification on the phone. |
 | **Type, dictate, or start from a shortcut** | Use Android speech recognition or the **Actions** picker to fill a draft you can edit before sending. Camera and reminder shortcuts fill chat drafts. |
 | **Switch assistants and personas** | Use Hermes and OpenClaw from the same app. Create personas with their own names, icons, prompts, and local chats. Choose a model where the gateway supports it. |
 | **Pick up a conversation** | Resume, search, rename, or delete local chats. Browse server transcripts where available. Ada restores your last open chat and can recover an interrupted send as a draft. |

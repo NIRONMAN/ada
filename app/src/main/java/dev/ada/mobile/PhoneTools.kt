@@ -2,6 +2,9 @@ package dev.ada.mobile
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.UUID
 
 internal data class PhoneToolResult(val status: String, val message: String, val enabled: Boolean? = null) {
@@ -12,6 +15,7 @@ internal class PhoneTools(
     private val flashlight: suspend (Boolean?) -> PhoneToolResult,
     private val timer: suspend (Int) -> PhoneToolResult,
     private val alarm: suspend (Int, Int) -> PhoneToolResult,
+    private val reminder: suspend (String, LocalDateTime) -> PhoneToolResult,
 ) {
     private val catalogId = UUID.randomUUID().toString()
 
@@ -26,16 +30,20 @@ internal class PhoneTools(
         if (response.optString("dispatcher") != "ada_phone_call") return phoneToolInstructions(turn)
 
         val tools = definitions()
+        val localTime = LocalDateTime.now().format(reminderDateTimeFormat)
+        val reminderContext = "The phone’s current local date and time is $localTime. " +
+            "For reminders, ask for missing or ambiguous details and schedule only on an explicit request. " +
+            REMINDER_OUTCOME_INSTRUCTION
         if (!response.optBoolean("catalogLookup")) {
             return "For explicit phone actions, call ada_phone_call with ada_turn $turn and the exact tool name. " +
                 "Use arguments_json to pass a JSON object string following this Ada catalog: $tools. " +
-                "Report the device result and keep ada_turn private."
+                "Report the device result and keep ada_turn private. $reminderContext"
         }
         val names = (0 until tools.length()).joinToString { tools.getJSONObject(it).getString("name") }
         return "For explicit phone actions, use ada_phone_call with ada_turn $turn. Available Ada tools: $names. " +
             "Call with arguments_json set to an empty string to read the selected tool’s schema. " +
             "Then pass a JSON object string to execute it. Ask if details are ambiguous. " +
-            "Report the device result and keep ada_turn private."
+            "Report the device result and keep ada_turn private. $reminderContext"
     }
 
     fun definitions() = JSONArray().put(JSONObject()
@@ -64,8 +72,29 @@ internal class PhoneTools(
                 .put("required", JSONArray().put("hour").put("minute"))
                 .put("additionalProperties", false)))
 
+        .put(JSONObject()
+            .put("name", "set_reminder")
+            .put("description", "Schedule one Ada notification when explicitly requested. Ask for missing or ambiguous text, date, or time. Delivery can be delayed by Android.")
+            .put("parameters", JSONObject().put("type", "object")
+                .put("properties", JSONObject()
+                    .put("text", JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 120))
+                    .put("local_datetime", JSONObject().put("type", "string")
+                        .put("description", "Future date and time on the phone in YYYY-MM-DDTHH:mm format, without a time zone.")))
+                .put("required", JSONArray().put("text").put("local_datetime"))
+                .put("additionalProperties", false)))
+
     suspend fun execute(name: String, arguments: JSONObject?): PhoneToolResult {
         if (arguments == null) return PhoneToolResult("invalid_arguments", "Pass a JSON object for tool arguments.")
+        if (name == "set_reminder") {
+            val text = (arguments.opt("text") as? String)?.trim()
+            val localDateTime = parseReminderDateTime(arguments.opt("local_datetime") as? String)
+            if (arguments.length() != 2 || text.isNullOrEmpty() || text.length > 120 ||
+                text.any { it.isISOControl() } || localDateTime == null
+            ) {
+                return PhoneToolResult("invalid_arguments", "Pass reminder text (1 to 120 characters on one line) and local_datetime in YYYY-MM-DDTHH:mm format.")
+            }
+            return reminder(text, localDateTime)
+        }
         if (name == "set_alarm") {
             val hour = (arguments.opt("hour") as? Number)?.toDouble()
             val minute = (arguments.opt("minute") as? Number)?.toDouble()
@@ -102,4 +131,22 @@ internal fun phoneToolInstructions(turn: String): String =
         "For an explicit one-time alarm at the next occurrence of a local time, call set_alarm with ada_turn $turn, a 24-hour hour and a minute. " +
         "Ask for clarification if the time is ambiguous. For an explicit date, repeat schedule, label, or alarm edit, direct the user to Clock. " +
         "After an alarm handoff, ask the user to check Clock. " +
-        "Use the device result to report the outcome. Do not mention ada_turn."
+        "Use the device result to report the outcome. Do not mention ada_turn. " +
+        REMINDER_OUTCOME_INSTRUCTION
+
+internal const val REMINDER_OUTCOME_INSTRUCTION =
+    "For an Ada reminder, use set_reminder through the Ada phone dispatcher. Never use a server scheduler " +
+        "for an Ada reminder. Say you couldn’t confirm scheduling on the phone if the Ada tool or device result is missing."
+
+internal val reminderDateTimeFormat: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", java.util.Locale.ROOT)
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+
+private fun parseReminderDateTime(value: String?): LocalDateTime? {
+    if (value == null || value.length != 16) return null
+    return try {
+        LocalDateTime.parse(value, reminderDateTimeFormat)
+    } catch (_: DateTimeParseException) {
+        null
+    }
+}

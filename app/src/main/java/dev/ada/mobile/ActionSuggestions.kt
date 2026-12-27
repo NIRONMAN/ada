@@ -21,7 +21,7 @@ private val flashlightSuggestions = listOf(
 private val suggestions = flashlightSuggestions + listOf(
     Suggestion("Timer", R.drawable.ic_clock, "Set a timer for 5 minutes."),
     Suggestion("Alarm", R.drawable.ic_alarm, "Set an alarm for 7 AM."),
-    Suggestion("Reminder", R.drawable.ic_notification, "Help me set a reminder."),
+    Suggestion("Reminder", R.drawable.ic_notification, "Remind me to "),
     Suggestion("Camera", R.drawable.ic_camera, "Open the camera."),
     Suggestion("Ada alert", R.drawable.ic_ada_alert, "Turn on Ada notifications."),
 )

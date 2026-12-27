@@ -362,7 +362,8 @@ internal class OpenClawAssistant(
                 rpc("ada-phone.arm", params.put("sessionKey", key))
             }
             val phoneTurn = phoneInstructions?.let { JSONObject().put("sessionKey", key).put("turn", turn.id) }
-            val message = if (phoneInstructions == null) prompt else "$prompt\n\n$phoneInstructions"
+            val reminderInstruction = phoneInstructions ?: REMINDER_OUTCOME_INSTRUCTION.takeIf { phoneTools != null }
+            val message = listOfNotNull(prompt, reminderInstruction).joinToString("\n\n")
 
             activeTurn = turn
             try {

@@ -89,11 +89,19 @@ test("validates both alarm fields and relays the Clock handoff", async () => {
   assert.equal((await outcome).details.status, "handed_off");
 });
 
-test("reuses the client catalog and looks up a new tool without consuming the turn", async () => {
+test("reuses the catalog and delivers a reminder once after schema lookup", async () => {
   const { rpc, tools, turn } = fixture();
   const catalogId = randomUUID();
   const dispatcher = "ada_phone_call";
-  const definition = { name: "fixture_new_tool", parameters: { type: "object" } };
+  const definition = {
+    name: "set_reminder",
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" }, local_datetime: { type: "string" } },
+      required: ["text", "local_datetime"],
+      additionalProperties: false,
+    },
+  };
   const options = { catalogId, dispatcher };
   assert.equal(rpc("arm", options).ready, false);
   assert.equal(rpc("arm", { ...options, tools: [definition] }).catalogLookup, true);
@@ -104,9 +112,14 @@ test("reuses the client catalog and looks up a new tool without consuming the tu
   const args = { ada_turn: next, tool: definition.name, arguments_json: "" };
   assert.deepEqual((await tool.execute("schema", args)).details.definition, definition);
   assert.deepEqual(rpc("poll", { turn: next }), {});
-  const result = tool.execute("call", { ...args, arguments_json: '{"value":42}' });
+  const reminder = { text: "Check the test parcel", local_datetime: "2028-02-29T08:30" };
+  const request = { ...args, arguments_json: JSON.stringify(reminder) };
+  const result = tool.execute("call", request);
   const { call } = rpc("poll", { turn: next });
-  assert.deepEqual(call.arguments, { value: 42 });
+  assert.equal(call.name, "set_reminder");
+  assert.deepEqual(call.arguments, reminder);
   assert.equal(rpc("result", { turn: next, callId: call.callId, result: { status: "confirmed", message: "Done" } }).accepted, true);
   assert.equal((await result).details.status, "confirmed");
+  assert.equal((await tool.execute("repeat", request)).details.status, "unavailable");
+  assert.deepEqual(rpc("poll", { turn: next }), {});
 });

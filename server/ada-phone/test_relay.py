@@ -109,10 +109,19 @@ class RelayTest(unittest.TestCase):
 
     def test_reuses_only_the_current_sessions_catalog(self):
         ctx = Context()
+        ctx.result = {"status": "confirmed", "message": "Ada scheduled a reminder."}
         relay.register(ctx)
         base = {"dispatcher": "ada_phone_call", "catalogId": str(uuid4())}
         arm = {**base, "turn": str(uuid4())}
-        definition = {"name": "fixture_new_tool", "parameters": {"type": "object"}}
+        definition = {
+            "name": "set_reminder",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "local_datetime": {"type": "string"}},
+                "required": ["text", "local_datetime"],
+                "additionalProperties": False,
+            },
+        }
         self.assertFalse(ctx.rpc["arm"](arm, session_id="phone")["ready"])
         self.assertTrue(ctx.rpc["arm"]({**arm, "tools": [definition]}, session_id="phone")["catalogLookup"])
         turn = str(uuid4())
@@ -122,7 +131,11 @@ class RelayTest(unittest.TestCase):
         dispatch = ctx.handlers["ada_phone_call"]
         self.assertEqual(definition, json.loads(dispatch(args, session_id="phone"))["definition"])
         self.assertEqual([], ctx.calls)
-        self.assertEqual(ctx.result, json.loads(dispatch({**args, "arguments_json": "{}"}, session_id="phone")))
+        reminder = {"text": "Check the test parcel", "local_datetime": "2028-02-29T08:30"}
+        request = {**args, "arguments_json": json.dumps(reminder)}
+        self.assertEqual(ctx.result, json.loads(dispatch(request, session_id="phone")))
+        self.assertEqual("unavailable", json.loads(dispatch(request, session_id="phone"))["status"])
+        self.assertEqual([("phone", "call", reminder)], ctx.calls)
 
 
 if __name__ == "__main__":
