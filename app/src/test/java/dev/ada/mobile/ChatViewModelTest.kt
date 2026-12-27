@@ -13,10 +13,10 @@ class ChatViewModelTest {
     @Test
     fun phoneToolsValidateTypedArgumentsBeforeExecuting() = runTest {
         val calls = mutableListOf<Boolean?>()
-        val tools = PhoneTools {
+        val tools = PhoneTools(flashlight = {
             calls += it
             PhoneToolResult("confirmed", "The flashlight is on.", true)
-        }
+        }, timer = { error("Unexpected timer call") })
         assertEquals("invalid_arguments", tools.execute("set_flashlight", JSONObject().put("enabled", "true")).status)
         assertEquals("unsupported", tools.execute("unknown", JSONObject()).status)
         assertEquals("confirmed", tools.execute("set_flashlight", JSONObject().put("enabled", true)).status)

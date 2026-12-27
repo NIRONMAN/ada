@@ -94,7 +94,10 @@ class MainActivity : ComponentActivity() {
                     AndroidHermesCredentialStore(applicationContext),
                     AndroidChatSessionStore(applicationContext),
                     readAppUsage = usage::today,
-                    phoneTools = PhoneTools(AndroidFlashlight(applicationContext)::execute),
+                    phoneTools = PhoneTools(
+                        AndroidFlashlight(applicationContext)::execute,
+                        AndroidTimer(applicationContext)::execute,
+                    ),
                     hasUsageAccess = usage::hasUsageAccess,
                     openClawStore = AndroidHermesCredentialStore(applicationContext, AssistantBackend.OPENCLAW),
                     openClawIdentity = openClawIdentity::value,

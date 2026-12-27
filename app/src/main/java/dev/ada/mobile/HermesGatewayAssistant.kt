@@ -567,7 +567,7 @@ internal class HermesGatewayAssistant(
                         val prior = phoneCall
                         if (prior == null || prior.first == callId) {
                             val outcome = prior?.second ?: checkNotNull(phoneTools).execute(
-                                payload.optString("name"), payload.optJSONObject("arguments") ?: JSONObject(),
+                                payload.optString("name"), payload.optJSONObject("arguments"),
                             ).also {
                                 phoneCall = callId to it
                                 onPhoneResult(it)

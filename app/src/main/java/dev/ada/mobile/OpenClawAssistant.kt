@@ -387,7 +387,7 @@ internal class OpenClawAssistant(
                             val call = rpc("ada-phone.poll", scope).optJSONObject("call") ?: continue
                             val callId = call.nonEmptyString("callId") ?: continue
                             val outcome = checkNotNull(phoneTools).execute(
-                                call.optString("name"), call.optJSONObject("arguments") ?: JSONObject(),
+                                call.optString("name"), call.optJSONObject("arguments"),
                             )
                             delivered = true
                             onPhoneResult(outcome)
