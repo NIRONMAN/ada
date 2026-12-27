@@ -770,14 +770,18 @@ internal class ChatViewModel(
         }
         val wantsNotifications = enableNotifications.matches(text)
         val wantsCall = callRequest.containsMatchIn(text)
-        if (activeAssistant is HermesGatewayAssistant && (wantsNotifications || wantsCall)) {
-            val readiness = callReadiness()
+        if (wantsNotifications || (wantsCall && activeAssistant is HermesGatewayAssistant)) {
+            val readiness = if (activeAssistant is HermesGatewayAssistant) callReadiness() else null
             val reply = when {
+                current.backend == AssistantBackend.OPENCLAW ->
+                    "Ada push notifications require a Hermes Gateway connection. Switch to a Hermes chat to set them up."
+                readiness == null ->
+                    "Connect Ada to a Hermes Gateway in Settings to set up Ada push notifications."
                 readiness == AdaCallReadiness.UNAVAILABLE -> "Notifications are unavailable in this build of Ada."
                 readiness == AdaCallReadiness.NOTIFICATIONS_OFF && wantsCall ->
                     "Tap Enable notifications, allow Android permission if prompted, then send your call request again."
-                readiness == AdaCallReadiness.NOTIFICATIONS_OFF -> "Tap Enable notifications and allow Android permission if prompted."
-                wantsNotifications -> "Notifications are already enabled."
+                readiness == AdaCallReadiness.NOTIFICATIONS_OFF -> "Review notification setup for this phone."
+                wantsNotifications -> "This phone is already registered for Ada notifications."
                 readiness == AdaCallReadiness.CALLS_OFF -> "In Ada Settings, choose Allow incoming calls, then send your request again."
                 else -> null
             }

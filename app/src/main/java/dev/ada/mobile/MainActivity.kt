@@ -581,7 +581,7 @@ private fun ChatScreen(
                     title = { Text("Notifications") },
                     text = {
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NotificationEnrollmentControls(onRegistered = dismiss)
+                            NotificationEnrollmentControls()
                         }
                     },
                     confirmButton = { TextButton(onClick = dismiss) { Text("Dismiss") } },

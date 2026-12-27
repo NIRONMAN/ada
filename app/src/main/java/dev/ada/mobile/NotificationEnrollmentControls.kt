@@ -15,7 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
 @Composable
-internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) {
+internal fun NotificationEnrollmentControls() {
     val context = LocalContext.current
     val enrollment = remember(context) { NotificationEnrollment(context) }
     var localStatus by remember { mutableStateOf<String?>(null) }
@@ -27,20 +27,28 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
     val work by remember(enrollment) { enrollment.updates }.collectAsState(initial = emptyList())
     val status = remember(work) { enrollment.status }
     val canReceive = notificationsAllowed && status == "registered" && enrollment.acceptsPush()
-    LaunchedEffect(canReceive) {
-        if (canReceive) onRegistered?.invoke()
-    }
     Text(
         if (notificationsAllowed) "Android notifications allowed." else "Android notifications are off. Restore access in Android Settings.",
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
+    if (!notificationsAllowed) {
+        OutlinedButton(onClick = {
+            if (!context.openAdaPermissionSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
+                localStatus = "Open Android Settings and allow notifications for Ada."
+            }
+        }) { Text("Open Android notification settings") }
+    }
     if (!NotificationEnrollment.available(context)) {
         localStatus?.let { Text(it) }
         Text("Firebase is unavailable in this build.")
         return
     }
     val message = localStatus ?: when (status) {
-        "registered" -> if (canReceive) "Ada notifications enabled." else "Allow notifications in Android Settings to receive updates."
+        "registered" -> when {
+            canReceive -> "This phone is registered for Ada notifications."
+            notificationsAllowed -> "The Hermes connection changed. Enable notifications again for this connection."
+            else -> "Allow notifications in Android Settings to receive updates."
+        }
         "pending" -> "Registering this phone for notifications. Ada will retry if the server is unreachable."
         "disabling" -> "Removing this phone’s registration."
         "disabled" -> "Notifications disabled."
@@ -56,8 +64,9 @@ internal fun NotificationEnrollmentControls(onRegistered: (() -> Unit)? = null) 
     if (canReceive || status == "pending") {
         OutlinedButton(onClick = { localStatus = null; enrollment.disable() }) { Text("Disable notifications") }
     } else if (status != "disabling" && notificationsAllowed) {
+        Text("Enabling sends this phone’s Firebase registration token to your configured Hermes Gateway for Ada notifications.")
         OutlinedButton(onClick = {
-            localStatus = if (enrollment.enable()) null else "Set up your connection in Settings first."
+            localStatus = if (enrollment.enable()) null else "Set up a Hermes Gateway connection in Ada Settings first."
         }) { Text("Enable notifications") }
     }
 }

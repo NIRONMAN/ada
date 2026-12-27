@@ -53,7 +53,39 @@ class ChatViewModelTest {
 
         chat.send { error("Unexpected local call") }
 
-        assertEquals("Notifications are already enabled.", chat.state.value.messages.last().text)
+        assertEquals("This phone is already registered for Ada notifications.", chat.state.value.messages.last().text)
+        assertNull(chat.state.value.notificationRequest)
+    }
+
+    @Test
+    fun openClawAlertDraftExplainsHermesRequirementWithoutSending() {
+        val chat = ChatViewModel(
+            MemoryStore(), MemorySessions(), openClawStore = MemoryStore(),
+            initialBackend = AssistantBackend.OPENCLAW,
+        ) { error("OpenClaw must not consult Hermes enrollment") }
+        assertNull(chat.connectHermes("wss://claw.example.test", "fixture-key"))
+        chat.editDraft("Turn on Ada notifications.")
+
+        chat.send { error("Unexpected local call") }
+
+        assertEquals("Ada push notifications require a Hermes Gateway connection. Switch to a Hermes chat to set them up.",
+            chat.state.value.messages.last().text)
+        assertFalse(chat.state.value.sending)
+        assertNull(chat.state.value.notificationRequest)
+        assertEquals("", chat.state.value.draft)
+    }
+
+    @Test
+    fun hermesChatCompletionsAlertDraftExplainsGatewayRequirementWithoutSending() {
+        val chat = ChatViewModel(MemoryStore(), MemorySessions()) { error("Gateway required") }
+        assertNull(chat.connectHermes("https://hermes.example.test/v1/chat/completions", "fixture-key"))
+        chat.editDraft("Turn on Ada notifications.")
+
+        chat.send { error("Unexpected local call") }
+
+        assertEquals("Connect Ada to a Hermes Gateway in Settings to set up Ada push notifications.",
+            chat.state.value.messages.last().text)
+        assertFalse(chat.state.value.sending)
         assertNull(chat.state.value.notificationRequest)
     }
 
