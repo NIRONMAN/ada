@@ -2,6 +2,7 @@ package dev.ada.mobile
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 internal data class PhoneToolResult(val status: String, val message: String, val enabled: Boolean? = null) {
     fun toJson() = JSONObject().put("status", status).put("message", message).put("enabled", enabled)
@@ -10,7 +11,33 @@ internal data class PhoneToolResult(val status: String, val message: String, val
 internal class PhoneTools(
     private val flashlight: suspend (Boolean?) -> PhoneToolResult,
     private val timer: suspend (Int) -> PhoneToolResult,
+    private val alarm: suspend (Int, Int) -> PhoneToolResult,
 ) {
+    private val catalogId = UUID.randomUUID().toString()
+
+    suspend fun arm(turn: String, request: suspend (JSONObject) -> JSONObject): String? {
+        val params = JSONObject().put("turn", turn).put("dispatcher", "ada_phone_call")
+            .put("catalogId", catalogId)
+        var response = request(params)
+        if (!response.optBoolean("ready")) {
+            response = request(params.put("tools", definitions()))
+        }
+        if (!response.optBoolean("ready")) return null
+        if (response.optString("dispatcher") != "ada_phone_call") return phoneToolInstructions(turn)
+
+        val tools = definitions()
+        if (!response.optBoolean("catalogLookup")) {
+            return "For explicit phone actions, call ada_phone_call with ada_turn $turn and the exact tool name. " +
+                "Use arguments_json to pass a JSON object string following this Ada catalog: $tools. " +
+                "Report the device result and keep ada_turn private."
+        }
+        val names = (0 until tools.length()).joinToString { tools.getJSONObject(it).getString("name") }
+        return "For explicit phone actions, use ada_phone_call with ada_turn $turn. Available Ada tools: $names. " +
+            "Call with arguments_json set to an empty string to read the selected tool’s schema. " +
+            "Then pass a JSON object string to execute it. Ask if details are ambiguous. " +
+            "Report the device result and keep ada_turn private."
+    }
+
     fun definitions() = JSONArray().put(JSONObject()
         .put("name", "set_flashlight")
         .put("description", "Toggle the Android flashlight, or explicitly turn it on or off, when the user requests it.")
@@ -27,8 +54,28 @@ internal class PhoneTools(
                 .put("required", JSONArray().put("duration_seconds"))
                 .put("additionalProperties", false)))
 
+        .put(JSONObject()
+            .put("name", "set_alarm")
+            .put("description", "Hand off an explicit one-time alarm for the next occurrence of a local time to Android Clock. Direct users to Clock for dates, repeating alarms, labels, and edits.")
+            .put("parameters", JSONObject().put("type", "object")
+                .put("properties", JSONObject()
+                    .put("hour", JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 23))
+                    .put("minute", JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 59)))
+                .put("required", JSONArray().put("hour").put("minute"))
+                .put("additionalProperties", false)))
+
     suspend fun execute(name: String, arguments: JSONObject?): PhoneToolResult {
         if (arguments == null) return PhoneToolResult("invalid_arguments", "Pass a JSON object for tool arguments.")
+        if (name == "set_alarm") {
+            val hour = (arguments.opt("hour") as? Number)?.toDouble()
+            val minute = (arguments.opt("minute") as? Number)?.toDouble()
+            if (arguments.length() != 2 || hour == null || minute == null ||
+                hour !in 0.0..23.0 || minute !in 0.0..59.0 || hour % 1 != 0.0 || minute % 1 != 0.0
+            ) {
+                return PhoneToolResult("invalid_arguments", "Pass whole numbers for hour (0 to 23) and minute (0 to 59).")
+            }
+            return alarm(hour.toInt(), minute.toInt())
+        }
         if (name == "set_timer") {
             val seconds = (arguments.opt("duration_seconds") as? Number)?.toDouble()
             if (arguments.length() != 1 || seconds == null ||
@@ -52,4 +99,7 @@ internal fun phoneToolInstructions(turn: String): String =
         "Pass enabled for explicit on/off, or omit enabled for a toggle. " +
         "For an explicit timer request with a duration, call set_timer with ada_turn $turn and duration_seconds as a whole number from 1 to 86400. " +
         "For a timer handoff, say the request was sent to Android Clock and ask the user to check Clock. " +
+        "For an explicit one-time alarm at the next occurrence of a local time, call set_alarm with ada_turn $turn, a 24-hour hour and a minute. " +
+        "Ask for clarification if the time is ambiguous. For an explicit date, repeat schedule, label, or alarm edit, direct the user to Clock. " +
+        "After an alarm handoff, ask the user to check Clock. " +
         "Use the device result to report the outcome. Do not mention ada_turn."

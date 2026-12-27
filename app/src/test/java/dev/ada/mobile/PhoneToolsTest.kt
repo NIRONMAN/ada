@@ -16,7 +16,7 @@ class PhoneToolsTest {
                 86_400 -> PhoneToolResult("denied", "Set the timer in Clock.")
                 else -> PhoneToolResult("handed_off", "Check Clock.")
             }
-        })
+        }, { _, _ -> error("Unexpected alarm call") })
         fun duration(value: Any) = JSONObject().put("duration_seconds", value)
 
         val invalid = listOf(
@@ -31,5 +31,45 @@ class PhoneToolsTest {
         assertEquals("handed_off", tools.execute("set_timer", duration(60)).status)
         assertEquals("denied", tools.execute("set_timer", duration(86_400)).status)
         assertEquals(listOf(1, 60, 86_400), dispatched)
+    }
+
+    @Test
+    fun validatesAlarmTimeBeforeHandoff() = runTest {
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val tools = PhoneTools({ error("Unexpected flashlight") }, { error("Unexpected timer") }) { hour, minute ->
+            calls += hour to minute
+            PhoneToolResult("handed_off", "Check Clock.")
+        }
+        fun time(hour: Any, minute: Any) = JSONObject().put("hour", hour).put("minute", minute)
+        for (args in listOf(time(24, 0), time(7, 60), time(7, -1), time("7", 0),
+            time(7.5, 0), time(7, 0).put("repeat", true), JSONObject().put("hour", 7))) {
+            assertEquals("invalid_arguments", tools.execute("set_alarm", args).status)
+        }
+        assertEquals("handed_off", tools.execute("set_alarm", time(0, 0)).status)
+        assertEquals("handed_off", tools.execute("set_alarm", time(23, 59)).status)
+        assertEquals(listOf(0 to 0, 23 to 59), calls)
+    }
+
+    @Test
+    fun sendsFullCatalogOnlyWhenGatewayCannotArmById() = runTest {
+        val tools = PhoneTools(
+            { error("Unexpected execution") },
+            { error("Unexpected execution") },
+            { _, _ -> error("Unexpected execution") },
+        )
+        val requests = mutableListOf<JSONObject>()
+        val ready = JSONObject().put("ready", true).put("dispatcher", "ada_phone_call").put("catalogLookup", true)
+        val first = tools.arm("first") { request ->
+            requests += JSONObject(request.toString())
+            if (request.has("tools")) ready else JSONObject().put("ready", false)
+        }
+        val second = tools.arm("second") { request ->
+            requests += JSONObject(request.toString())
+            ready
+        }
+        assertEquals(listOf(false, true, false), requests.map { it.has("tools") })
+        assertEquals(1, requests.map { it.getString("catalogId") }.distinct().size)
+        assertEquals(true, first.orEmpty().contains("set_alarm"))
+        assertEquals(false, second.orEmpty().contains("duration_seconds"))
     }
 }

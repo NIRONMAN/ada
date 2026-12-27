@@ -16,7 +16,7 @@ class ChatViewModelTest {
         val tools = PhoneTools(flashlight = {
             calls += it
             PhoneToolResult("confirmed", "The flashlight is on.", true)
-        }, timer = { error("Unexpected timer call") })
+        }, timer = { error("Unexpected timer call") }, alarm = { _, _ -> error("Unexpected alarm call") })
         assertEquals("invalid_arguments", tools.execute("set_flashlight", JSONObject().put("enabled", "true")).status)
         assertEquals("unsupported", tools.execute("unknown", JSONObject()).status)
         assertEquals("confirmed", tools.execute("set_flashlight", JSONObject().put("enabled", true)).status)

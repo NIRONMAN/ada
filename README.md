@@ -43,7 +43,9 @@ For OpenClaw 2026.12.15, choose **OpenClaw** in Settings and enter the Gateway�
 
 On first connection, OpenClaw may ask you to approve Ada’s device pairing. On the Gateway host, run `openclaw devices list`, approve Ada’s specific pending request with `openclaw devices approve <request-id>`, then select **Check connection** in Ada. Ada requests operator read and write scopes. See [Gateway pairing](https://docs.openclaw.ai/gateway/pairing) and [Gateway protocol](https://docs.openclaw.ai/gateway/protocol).
 
-For flashlight tool calls, install the [Ada Phone plugin for OpenClaw](server/ada-openclaw-phone) and restart the Gateway. Add the plugin directory to `plugins.load.paths`, enable `plugins.entries.ada-phone.enabled`, and allow `set_flashlight` if the agent uses a restrictive tool allowlist.
+For phone tool calls, install the [Ada Phone plugin for OpenClaw](server/ada-openclaw-phone) and restart the Gateway. Add the plugin directory to `plugins.load.paths`, enable `plugins.entries.ada-phone.enabled`, and allow `ada_phone_call` if the agent uses a restrictive tool allowlist. Older Ada builds also use the individual `set_flashlight`, `set_timer`, and `set_alarm` tool names. Both WebSocket relays cache the catalog advertised by Ada and retrieve one schema at a time during a turn.
+
+With the corresponding Ada Phone relay installed, both WebSocket backends support the **Alarm** shortcut. Edit the draft to specify a local time and send it to hand off a one-time alarm for the next occurrence of that time. Check Android Clock to confirm the alarm.
 
 OpenClaw streams replies and shows tool lifecycle updates as the Gateway reports them. Each chat uses a separate Gateway session. After starting a chat, choose **Settings → Models → Use in this chat** to select a model permitted by the Gateway. Under **Saved chats → Server**, you can read transcripts for the current Ada persona where the Gateway offers history access. Deleting a local chat removes its copy from the phone.
 

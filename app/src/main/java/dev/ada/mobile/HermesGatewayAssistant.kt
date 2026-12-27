@@ -94,22 +94,21 @@ internal class HermesGatewayAssistant(
                         stored = it
                     }
                 try {
-                    val phoneTurn = phoneTools?.let { tools ->
+                    val armedPhone = phoneTools?.let { tools ->
                         val nonce = UUID.randomUUID().toString()
                         try {
-                            active.rpc("$phonePlugin.arm", JSONObject()
-                                .put("session_id", id).put("turn", nonce)
-                                .put("tools", tools.definitions()), timeout = 8_000)
-                                .takeIf { it.optBoolean("ready") }?.let { nonce }
+                            tools.arm(nonce) { params ->
+                                active.rpc("$phonePlugin.arm", params.put("session_id", id), timeout = 8_000)
+                            }?.let { nonce to it }
                         } catch (_: HermesRpcRejected) {
                             null
                         }
                     }
-                    val instruction = if (phoneTurn == null) systemInstruction else {
-                        "$systemInstruction\n${phoneToolInstructions(phoneTurn)}"
+                    val instruction = if (armedPhone == null) systemInstruction else {
+                        "$systemInstruction\n${armedPhone.second}"
                     }
                     active.prompt(id, "${history.last().text}\n\n$instruction", onAccepted,
-                        onFallback = onModelStatus, phoneTurn = phoneTurn, onPhoneResult = onPhoneResult)
+                        onFallback = onModelStatus, phoneTurn = armedPhone?.first, onPhoneResult = onPhoneResult)
                 } catch (failure: HermesTurnException) {
                     val reason = failure.modelFailure ?: throw failure
                     val failed = failure.model ?: active.attachedModel ?: throw failure

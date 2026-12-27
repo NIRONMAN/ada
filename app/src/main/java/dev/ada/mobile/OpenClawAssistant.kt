@@ -358,12 +358,11 @@ internal class OpenClawAssistant(
         ): String? {
             subscribeToTools(key)
             val turn = TurnEvents(UUID.randomUUID().toString(), key)
-            val phoneTurn = phoneTools?.takeIf { phoneMethods.all(::supports) }?.let { tools ->
-                val params = JSONObject().put("sessionKey", key).put("turn", turn.id)
-                if (rpc("ada-phone.arm", JSONObject(params.toString()).put("tools", tools.definitions()))
-                        .optBoolean("ready")) params else null
+            val phoneInstructions = phoneTools?.takeIf { phoneMethods.all(::supports) }?.arm(turn.id) { params ->
+                rpc("ada-phone.arm", params.put("sessionKey", key))
             }
-            val message = if (phoneTurn == null) prompt else "$prompt\n\n${phoneToolInstructions(turn.id)}"
+            val phoneTurn = phoneInstructions?.let { JSONObject().put("sessionKey", key).put("turn", turn.id) }
+            val message = if (phoneInstructions == null) prompt else "$prompt\n\n$phoneInstructions"
 
             activeTurn = turn
             try {

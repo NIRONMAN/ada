@@ -69,3 +69,44 @@ test("validates timer duration and hands it off once per armed turn", async () =
   assert.equal(rpc("arm", { tools }).ready, false);
   assert.deepEqual(rpc("poll"), {});
 });
+
+test("validates both alarm fields and relays the Clock handoff", async () => {
+  const { rpc, tools, turn } = fixture();
+  const alarm = tools.get("set_alarm");
+  assert.equal(rpc("arm", { tools: [alarm] }).ready, true);
+  const args = { ada_turn: turn, hour: 23, minute: 59 };
+  for (const invalid of [{ minute: undefined }, { minute: 60 }, { hour: "23" }, { hour: 24 }, { repeat: true }]) {
+    assert.equal((await alarm.execute("invalid", { ...args, ...invalid })).details.status, "invalid_arguments");
+    assert.deepEqual(rpc("poll"), {});
+  }
+  const outcome = alarm.execute("first", args);
+  const { call } = rpc("poll");
+  assert.equal(call.name, "set_alarm");
+  assert.deepEqual(call.arguments, { hour: 23, minute: 59 });
+  assert.equal((await alarm.execute("duplicate", args)).details.status, "unavailable");
+  const result = { status: "handed_off", message: "Check Clock." };
+  assert.equal(rpc("result", { callId: call.callId, result }).accepted, true);
+  assert.equal((await outcome).details.status, "handed_off");
+});
+
+test("reuses the client catalog and looks up a new tool without consuming the turn", async () => {
+  const { rpc, tools, turn } = fixture();
+  const catalogId = randomUUID();
+  const dispatcher = "ada_phone_call";
+  const definition = { name: "fixture_new_tool", parameters: { type: "object" } };
+  const options = { catalogId, dispatcher };
+  assert.equal(rpc("arm", options).ready, false);
+  assert.equal(rpc("arm", { ...options, tools: [definition] }).catalogLookup, true);
+  const next = randomUUID();
+  assert.equal(rpc("arm", { ...options, turn: next }, { connId: "other" }).ready, false);
+  assert.equal(rpc("arm", { ...options, turn: next }).ready, true);
+  const tool = tools.get(dispatcher);
+  const args = { ada_turn: next, tool: definition.name, arguments_json: "" };
+  assert.deepEqual((await tool.execute("schema", args)).details.definition, definition);
+  assert.deepEqual(rpc("poll", { turn: next }), {});
+  const result = tool.execute("call", { ...args, arguments_json: '{"value":42}' });
+  const { call } = rpc("poll", { turn: next });
+  assert.deepEqual(call.arguments, { value: 42 });
+  assert.equal(rpc("result", { turn: next, callId: call.callId, result: { status: "confirmed", message: "Done" } }).accepted, true);
+  assert.equal((await result).details.status, "confirmed");
+});

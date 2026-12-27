@@ -66,6 +66,64 @@ class RelayTest(unittest.TestCase):
         self.assertEqual("unavailable", json.loads(timer(args, session_id="phone"))["status"])
         self.assertEqual([("phone", "call", {"duration_seconds": 60})], ctx.calls)
 
+    def test_alarm_validation_and_handoff(self):
+        ctx = Context()
+        ctx.result = {"status": "handed_off", "message": "Check Clock."}
+        relay.register(ctx)
+        nonce = str(uuid4())
+        self.assertTrue(ctx.rpc["arm"]({"turn": nonce, "tools": [{"name": "set_alarm"}]}, session_id="phone")["ready"])
+        alarm = ctx.handlers["set_alarm"]
+        args = {"ada_turn": nonce, "hour": 23, "minute": 59}
+        for invalid in ({"hour": True}, {"hour": 24}, {"minute": 60}, {"minute": 3.5}, {"repeat": True}):
+            self.assertEqual("invalid_arguments", json.loads(alarm({**args, **invalid}, session_id="phone"))["status"])
+        self.assertEqual(ctx.result, json.loads(alarm(args, session_id="phone")))
+        self.assertEqual("unavailable", json.loads(alarm(args, session_id="phone"))["status"])
+        self.assertEqual([("phone", "call", {"hour": 23, "minute": 59})], ctx.calls)
+
+    def test_dispatches_new_advertised_tool_without_a_server_schema(self):
+        ctx = Context()
+        ctx.result = {"status": "handed_off", "message": "Device fixture result."}
+        relay.register(ctx)
+        nonce = str(uuid4())
+        arm = {
+            "turn": nonce, "dispatcher": "ada_phone_call",
+            "tools": [{"name": "fixture_new_action"}, {"name": "set_alarm"}],
+        }
+        self.assertEqual(
+            {"ready": True, "dispatcher": "ada_phone_call"},
+            ctx.rpc["arm"](arm, session_id="phone"),
+        )
+        dispatch = ctx.handlers["ada_phone_call"]
+        args = {"ada_turn": nonce, "tool": "fixture_new_action", "arguments_json": '{"nested":{"value":42}}'}
+
+        for bad in ("[]", "invalid json", '{"value":NaN}'):
+            self.assertEqual("invalid_arguments", json.loads(dispatch({**args, "arguments_json": bad}, session_id="phone"))["status"])
+        self.assertEqual("unavailable", json.loads(dispatch(args, session_id="other"))["status"])
+        self.assertEqual("unavailable", json.loads(dispatch({**args, "tool": "unadvertised"}, session_id="phone"))["status"])
+        self.assertEqual("unavailable", json.loads(ctx.handlers["set_alarm"](
+            {"ada_turn": nonce, "hour": 7, "minute": 0}, session_id="phone",
+        ))["status"])
+        self.assertEqual(ctx.result, json.loads(dispatch(args, session_id="phone")))
+        self.assertEqual("unavailable", json.loads(dispatch(args, session_id="phone"))["status"])
+        self.assertEqual([("phone", "call", {"nested": {"value": 42}})], ctx.calls)
+
+    def test_reuses_only_the_current_sessions_catalog(self):
+        ctx = Context()
+        relay.register(ctx)
+        base = {"dispatcher": "ada_phone_call", "catalogId": str(uuid4())}
+        arm = {**base, "turn": str(uuid4())}
+        definition = {"name": "fixture_new_tool", "parameters": {"type": "object"}}
+        self.assertFalse(ctx.rpc["arm"](arm, session_id="phone")["ready"])
+        self.assertTrue(ctx.rpc["arm"]({**arm, "tools": [definition]}, session_id="phone")["catalogLookup"])
+        turn = str(uuid4())
+        self.assertFalse(ctx.rpc["arm"]({**base, "turn": turn}, session_id="other")["ready"])
+        self.assertTrue(ctx.rpc["arm"]({**base, "turn": turn}, session_id="phone")["ready"])
+        args = {"ada_turn": turn, "tool": definition["name"], "arguments_json": ""}
+        dispatch = ctx.handlers["ada_phone_call"]
+        self.assertEqual(definition, json.loads(dispatch(args, session_id="phone"))["definition"])
+        self.assertEqual([], ctx.calls)
+        self.assertEqual(ctx.result, json.loads(dispatch({**args, "arguments_json": "{}"}, session_id="phone")))
+
 
 if __name__ == "__main__":
     unittest.main()

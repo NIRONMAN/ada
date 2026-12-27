@@ -11,8 +11,10 @@
   },
   "contracts": {
     "tools": [
+      "ada_phone_call",
       "set_flashlight",
-      "set_timer"
+      "set_timer",
+      "set_alarm"
     ]
   }
 }

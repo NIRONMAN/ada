@@ -96,7 +96,8 @@ class MainActivity : ComponentActivity() {
                     readAppUsage = usage::today,
                     phoneTools = PhoneTools(
                         AndroidFlashlight(applicationContext)::execute,
-                        AndroidTimer(applicationContext)::execute,
+                        AndroidClock(applicationContext)::setTimer,
+                        AndroidClock(applicationContext)::setAlarm,
                     ),
                     hasUsageAccess = usage::hasUsageAccess,
                     openClawStore = AndroidHermesCredentialStore(applicationContext, AssistantBackend.OPENCLAW),
