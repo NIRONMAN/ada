@@ -17,7 +17,7 @@ class ChatViewModelTest {
             calls += it
             PhoneToolResult("confirmed", "The flashlight is on.", true)
         }, timer = { error("Unexpected timer call") }, alarm = { _, _ -> error("Unexpected alarm call") },
-            reminder = { _, _ -> error("Unexpected reminder call") })
+            reminder = { _, _ -> error("Unexpected reminder call") }, camera = { error("Unexpected camera call") })
         assertEquals("invalid_arguments", tools.execute("set_flashlight", JSONObject().put("enabled", "true")).status)
         assertEquals("unsupported", tools.execute("unknown", JSONObject()).status)
         assertEquals("confirmed", tools.execute("set_flashlight", JSONObject().put("enabled", true)).status)

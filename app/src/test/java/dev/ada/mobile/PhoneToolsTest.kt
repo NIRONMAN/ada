@@ -16,7 +16,7 @@ class PhoneToolsTest {
                 86_400 -> PhoneToolResult("denied", "Set the timer in Clock.")
                 else -> PhoneToolResult("handed_off", "Check Clock.")
             }
-        }, { _, _ -> error("Unexpected alarm call") }, { _, _ -> error("Unexpected reminder call") })
+        }, { _, _ -> error("Unexpected alarm call") }, { _, _ -> error("Unexpected reminder call") }, { error("Unexpected camera call") })
         fun duration(value: Any) = JSONObject().put("duration_seconds", value)
 
         val invalid = listOf(
@@ -39,7 +39,7 @@ class PhoneToolsTest {
         val tools = PhoneTools({ error("Unexpected flashlight") }, { error("Unexpected timer") }, { hour, minute ->
             calls += hour to minute
             PhoneToolResult("handed_off", "Check Clock.")
-        }, { _, _ -> error("Unexpected reminder call") })
+        }, { _, _ -> error("Unexpected reminder call") }, { error("Unexpected camera call") })
         fun time(hour: Any, minute: Any) = JSONObject().put("hour", hour).put("minute", minute)
         for (args in listOf(time(24, 0), time(7, 60), time(7, -1), time("7", 0),
             time(7.5, 0), time(7, 0).put("repeat", true), JSONObject().put("hour", 7))) {
@@ -61,6 +61,7 @@ class PhoneToolsTest {
                 calls += text to time
                 PhoneToolResult("denied", "Enable Ada reminders.")
             },
+            { error("Unexpected camera call") },
         )
         fun reminder(text: Any, time: Any) = JSONObject().put("text", text).put("local_datetime", time)
         val validTime = "2028-02-29T08:30"
@@ -78,12 +79,34 @@ class PhoneToolsTest {
     }
 
     @Test
+    fun opensCameraOnlyWithEmptyArgumentsAndPreservesHandoff() = runTest {
+        var calls = 0
+        val handoff = PhoneToolResult("handed_off", "Sent the request to Android Camera.")
+        val tools = PhoneTools(
+            { error("Unexpected flashlight") },
+            { error("Unexpected timer") },
+            { _, _ -> error("Unexpected alarm") },
+            { _, _ -> error("Unexpected reminder") },
+            {
+                calls++
+                handoff
+            },
+        )
+        assertEquals("invalid_arguments", tools.execute("open_camera", null).status)
+        assertEquals("invalid_arguments", tools.execute("open_camera", JSONObject().put("capture", true)).status)
+        assertEquals(0, calls)
+        assertEquals(handoff, tools.execute("open_camera", JSONObject()))
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun sendsFullCatalogOnlyWhenGatewayCannotArmById() = runTest {
         val tools = PhoneTools(
             { error("Unexpected execution") },
             { error("Unexpected execution") },
             { _, _ -> error("Unexpected execution") },
             { _, _ -> error("Unexpected execution") },
+            { error("Unexpected execution") },
         )
         val requests = mutableListOf<JSONObject>()
         val ready = JSONObject().put("ready", true).put("dispatcher", "ada_phone_call").put("catalogLookup", true)
@@ -98,6 +121,7 @@ class PhoneToolsTest {
         assertEquals(listOf(false, true, false), requests.map { it.has("tools") })
         assertEquals(1, requests.map { it.getString("catalogId") }.distinct().size)
         assertEquals(true, first.orEmpty().contains("set_alarm"))
+        assertEquals(true, first.orEmpty().contains("open_camera"))
         assertEquals(false, second.orEmpty().contains("duration_seconds"))
     }
 }

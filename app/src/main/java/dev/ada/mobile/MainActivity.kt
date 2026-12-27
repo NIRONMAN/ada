@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                         AndroidClock(applicationContext)::setTimer,
                         AndroidClock(applicationContext)::setAlarm,
                         AndroidReminders(applicationContext)::schedule,
+                        AndroidCamera(applicationContext)::open,
                     ),
                     hasUsageAccess = usage::hasUsageAccess,
                     openClawStore = AndroidHermesCredentialStore(applicationContext, AssistantBackend.OPENCLAW),

@@ -104,7 +104,7 @@ internal class HermesGatewayAssistant(
                             null
                         }
                     }
-                    val phoneInstruction = armedPhone?.second ?: REMINDER_OUTCOME_INSTRUCTION.takeIf { phoneTools != null }
+                    val phoneInstruction = armedPhone?.second ?: PHONE_OUTCOME_INSTRUCTIONS.takeIf { phoneTools != null }
                     val instruction = listOfNotNull(systemInstruction, phoneInstruction).joinToString("\n")
                     active.prompt(id, "${history.last().text}\n\n$instruction", onAccepted,
                         onFallback = onModelStatus, phoneTurn = armedPhone?.first, onPhoneResult = onPhoneResult)

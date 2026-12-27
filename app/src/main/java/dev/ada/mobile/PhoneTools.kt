@@ -16,6 +16,7 @@ internal class PhoneTools(
     private val timer: suspend (Int) -> PhoneToolResult,
     private val alarm: suspend (Int, Int) -> PhoneToolResult,
     private val reminder: suspend (String, LocalDateTime) -> PhoneToolResult,
+    private val camera: suspend () -> PhoneToolResult,
 ) {
     private val catalogId = UUID.randomUUID().toString()
 
@@ -31,19 +32,19 @@ internal class PhoneTools(
 
         val tools = definitions()
         val localTime = LocalDateTime.now().format(reminderDateTimeFormat)
-        val reminderContext = "The phone’s current local date and time is $localTime. " +
+        val toolContext = "The phone’s current local date and time is $localTime. " +
             "For reminders, ask for missing or ambiguous details and schedule only on an explicit request. " +
-            REMINDER_OUTCOME_INSTRUCTION
+            PHONE_OUTCOME_INSTRUCTIONS
         if (!response.optBoolean("catalogLookup")) {
             return "For explicit phone actions, call ada_phone_call with ada_turn $turn and the exact tool name. " +
                 "Use arguments_json to pass a JSON object string following this Ada catalog: $tools. " +
-                "Report the device result and keep ada_turn private. $reminderContext"
+                "Report the device result and keep ada_turn private. $toolContext"
         }
         val names = (0 until tools.length()).joinToString { tools.getJSONObject(it).getString("name") }
         return "For explicit phone actions, use ada_phone_call with ada_turn $turn. Available Ada tools: $names. " +
             "Call with arguments_json set to an empty string to read the selected tool’s schema. " +
             "Then pass a JSON object string to execute it. Ask if details are ambiguous. " +
-            "Report the device result and keep ada_turn private. $reminderContext"
+            "Report the device result and keep ada_turn private. $toolContext"
     }
 
     fun definitions() = JSONArray().put(JSONObject()
@@ -83,8 +84,21 @@ internal class PhoneTools(
                 .put("required", JSONArray().put("text").put("local_datetime"))
                 .put("additionalProperties", false)))
 
+        .put(JSONObject()
+            .put("name", "open_camera")
+            .put("description", "Open Android Camera only when the user explicitly asks to open it. The user controls capture and sharing.")
+            .put("parameters", JSONObject().put("type", "object")
+                .put("properties", JSONObject())
+                .put("additionalProperties", false)))
+
     suspend fun execute(name: String, arguments: JSONObject?): PhoneToolResult {
         if (arguments == null) return PhoneToolResult("invalid_arguments", "Pass a JSON object for tool arguments.")
+        if (name == "open_camera") {
+            if (arguments.length() != 0) {
+                return PhoneToolResult("invalid_arguments", "Pass an empty JSON object to open Camera.")
+            }
+            return camera()
+        }
         if (name == "set_reminder") {
             val text = (arguments.opt("text") as? String)?.trim()
             val localDateTime = parseReminderDateTime(arguments.opt("local_datetime") as? String)
@@ -132,11 +146,16 @@ internal fun phoneToolInstructions(turn: String): String =
         "Ask for clarification if the time is ambiguous. For an explicit date, repeat schedule, label, or alarm edit, direct the user to Clock. " +
         "After an alarm handoff, ask the user to check Clock. " +
         "Use the device result to report the outcome. Do not mention ada_turn. " +
-        REMINDER_OUTCOME_INSTRUCTION
+        PHONE_OUTCOME_INSTRUCTIONS
 
-internal const val REMINDER_OUTCOME_INSTRUCTION =
+internal const val PHONE_OUTCOME_INSTRUCTIONS =
     "For an Ada reminder, use set_reminder through the Ada phone dispatcher. Never use a server scheduler " +
-        "for an Ada reminder. Say you couldn’t confirm scheduling on the phone if the Ada tool or device result is missing."
+        "for an Ada reminder. Say you couldn’t confirm scheduling on the phone if the Ada tool or device result is missing. " +
+        "Use open_camera through the Ada phone dispatcher only if the user explicitly asks to open Camera. " +
+        "If the user asks Ada to capture or share media, explain that they control those actions in Camera. " +
+        "For Camera, report the device result as written. For handed_off, say the request was sent to Android Camera. " +
+        "The handoff does not confirm Camera is visible or a photo was taken or shared. " +
+        "If the tool or device result is missing, say you couldn’t confirm the handoff."
 
 internal val reminderDateTimeFormat: DateTimeFormatter =
     DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", java.util.Locale.ROOT)
