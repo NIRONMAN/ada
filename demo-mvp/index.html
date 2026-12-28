@@ -1,0 +1,1331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1" />
+<title>Ada — Product Demo MVP</title>
+<style>
+  @font-face {
+    font-family: "AdaSerif";
+    src: url("./assets/liberation_serif_regular.ttf") format("truetype");
+    font-weight: 400;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "AdaSans";
+    src: url("./assets/liberation_sans_regular.ttf") format("truetype");
+    font-weight: 400;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "AdaSans";
+    src: url("./assets/liberation_sans_bold.ttf") format("truetype");
+    font-weight: 700;
+    font-style: normal;
+  }
+
+  :root {
+    --bg-deep: #0B101D;
+    --bg-mid: #101524;
+    --navy: #1B3062;
+    --surface: #1A2338;
+    --surface-hi: #232E47;
+    --border: rgba(174, 195, 255, 0.16);
+    --border-bright: rgba(174, 195, 255, 0.34);
+    --text: #EEF1FF;
+    --text-dim: #B5C1DD;
+    --text-muted: #7F8EAD;
+    --blue: #AEC3FF;
+    --blue-strong: #97B4FF;
+    --primary: #3452AF;
+    --peach: #FFAC69;
+    --peach-soft: #FFBC89;
+    --cream: #FEF6E4;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: "AdaSans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+
+  #stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 42%, #15203B 0%, #0E1424 55%, #090D18 100%);
+  }
+
+  /* Atmospheric background */
+  .bg-orb {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    filter: blur(88px);
+    will-change: transform, opacity;
+  }
+  #orb-peach {
+    width: 780px;
+    height: 780px;
+    background: radial-gradient(circle, rgba(255, 172, 105, 0.24) 0%, rgba(255, 172, 105, 0.0) 70%);
+    left: 570px;
+    top: 120px;
+  }
+  #orb-blue {
+    width: 960px;
+    height: 960px;
+    background: radial-gradient(circle, rgba(94, 130, 232, 0.25) 0%, rgba(52, 82, 175, 0.0) 72%);
+    left: 1100px;
+    top: 260px;
+  }
+  #orb-indigo {
+    width: 820px;
+    height: 820px;
+    background: radial-gradient(circle, rgba(151, 180, 255, 0.14) 0%, rgba(16, 21, 36, 0.0) 70%);
+    left: -140px;
+    top: 400px;
+  }
+
+  #dot-grid {
+    position: absolute;
+    inset: -80px;
+    background-image: radial-gradient(rgba(174, 195, 255, 0.13) 1.25px, transparent 1.25px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 78% 72% at 50% 50%, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 100%);
+    -webkit-mask-image: radial-gradient(ellipse 78% 72% at 50% 50%, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 100%);
+    pointer-events: none;
+  }
+
+  #vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 90% 88% at 50% 50%, transparent 55%, rgba(5, 8, 16, 0.6) 100%);
+    pointer-events: none;
+  }
+
+  /* Subtle top chrome */
+  #chrome {
+    position: absolute;
+    top: 44px;
+    left: 72px;
+    right: 72px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 40;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .chrome-brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .chrome-tile {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #213A75 0%, #16264E 100%);
+    border: 1px solid rgba(174, 195, 255, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.35);
+  }
+  .chrome-name {
+    font-family: "AdaSerif", serif;
+    font-size: 27px;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+  #chrome-chapter {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--blue);
+    padding: 9px 18px;
+    border-radius: 999px;
+    background: rgba(27, 48, 98, 0.45);
+    border: 1px solid rgba(174, 195, 255, 0.2);
+  }
+
+  /* Progress bar */
+  #progress-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: rgba(174, 195, 255, 0.08);
+    z-index: 50;
+  }
+  #progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--blue-strong) 0%, var(--peach) 100%);
+    box-shadow: 0 0 18px rgba(255, 172, 105, 0.65);
+  }
+
+  /* Scenes */
+  .scene {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* Typography helpers */
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--peach-soft);
+    padding: 9px 18px;
+    border-radius: 999px;
+    background: rgba(255, 172, 105, 0.10);
+    border: 1px solid rgba(255, 172, 105, 0.26);
+    margin-bottom: 24px;
+  }
+  .eyebrow-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--peach);
+    box-shadow: 0 0 10px rgba(255, 172, 105, 0.9);
+  }
+  .serif-hero {
+    font-family: "AdaSerif", serif;
+    font-weight: 400;
+    font-size: 124px;
+    line-height: 0.98;
+    letter-spacing: -0.025em;
+    color: var(--text);
+  }
+  .serif-title {
+    font-family: "AdaSerif", serif;
+    font-weight: 400;
+    font-size: 76px;
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .subtitle {
+    font-size: 27px;
+    line-height: 1.45;
+    color: var(--text-dim);
+    max-width: 680px;
+  }
+
+  /* Realistic Android Phone Mockup */
+  .phone-wrap {
+    position: relative;
+    perspective: 1600px;
+    transform-style: preserve-3d;
+  }
+  .phone {
+    position: relative;
+    width: 372px;
+    height: 806px; /* exact 1080/2340 ratio with bezel inset */
+    padding: 12px;
+    border-radius: 52px;
+    background: linear-gradient(150deg, #4B5B7D 0%, #1C2538 28%, #0E1421 72%, #394868 100%);
+    box-shadow:
+      0 55px 110px -24px rgba(0, 0, 0, 0.78),
+      0 18px 40px -12px rgba(27, 48, 98, 0.45),
+      inset 0 0 0 1.5px rgba(255, 255, 255, 0.16);
+    transform-style: preserve-3d;
+  }
+  .phone.sm {
+    width: 320px;
+    height: 693px;
+    padding: 10px;
+    border-radius: 46px;
+  }
+  .phone.md {
+    width: 348px;
+    height: 754px;
+    padding: 11px;
+    border-radius: 48px;
+  }
+  /* Hardware side buttons */
+  .phone::before {
+    content: "";
+    position: absolute;
+    right: -3px;
+    top: 175px;
+    width: 3px;
+    height: 68px;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(180deg, #526285, #232D44);
+  }
+  .phone::after {
+    content: "";
+    position: absolute;
+    right: -3px;
+    top: 266px;
+    width: 3px;
+    height: 112px;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(180deg, #526285, #232D44);
+  }
+  .phone-screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 41px;
+    overflow: hidden;
+    background: #0D1220;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,0.65);
+  }
+  .phone.sm .phone-screen { border-radius: 37px; }
+  .phone.md .phone-screen { border-radius: 38px; }
+  .phone-screen img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .phone-cam {
+    position: absolute;
+    top: 11px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #090C14;
+    border: 1px solid rgba(174,195,255,0.18);
+    z-index: 6;
+  }
+  .phone-sheen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(125deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.0) 34%, rgba(255,255,255,0.0) 78%, rgba(174,195,255,0.05) 100%);
+    pointer-events: none;
+    z-index: 5;
+  }
+  .phone-glow {
+    position: absolute;
+    width: 440px;
+    height: 440px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(151, 180, 255, 0.24) 0%, transparent 70%);
+    filter: blur(42px);
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  /* Glass pill / chip */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 20px;
+    border-radius: 16px;
+    background: rgba(24, 32, 52, 0.78);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 19px;
+    box-shadow: 0 16px 36px -14px rgba(0,0,0,0.55);
+  }
+  .chip-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--blue);
+  }
+  .chip-dot.peach { background: var(--peach); }
+  .chip-dot.green { background: #7EE2B8; }
+
+  /* Scene 1: Brand Intro */
+  #s1-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  #s1-logo-tile {
+    position: relative;
+    width: 164px;
+    height: 164px;
+    border-radius: 42px;
+    background: linear-gradient(155deg, #244080 0%, #15254C 100%);
+    border: 1.5px solid rgba(174, 195, 255, 0.34);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow:
+      0 34px 90px -18px rgba(0, 0, 0, 0.75),
+      0 0 90px rgba(255, 172, 105, 0.24),
+      inset 0 1px 0 rgba(255,255,255,0.22);
+    margin-bottom: 44px;
+  }
+  #s1-ring {
+    position: absolute;
+    width: 244px;
+    height: 244px;
+    border-radius: 62px;
+    border: 1.5px solid rgba(255, 172, 105, 0.32);
+    pointer-events: none;
+  }
+  #s1-title {
+    margin-bottom: 22px;
+  }
+  #s1-sub {
+    max-width: 780px;
+    font-size: 31px;
+    color: var(--text-dim);
+  }
+
+  /* Scene 2: Welcome showcase */
+  .split-layout {
+    width: 100%;
+    height: 100%;
+    padding: 96px 128px 72px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 80px;
+  }
+  .split-copy {
+    flex: 1;
+    max-width: 760px;
+  }
+  .badge-stack {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 38px;
+  }
+
+  /* Scene 3: Choreographed 3-Phone Flow */
+  #s3-layout {
+    width: 100%;
+    height: 100%;
+    padding: 112px 104px 72px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 56px;
+  }
+  #s3-left {
+    width: 560px;
+    flex-shrink: 0;
+  }
+  #s3-steps {
+    margin-top: 38px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .step-card {
+    padding: 20px 24px;
+    border-radius: 20px;
+    background: rgba(24, 32, 52, 0.56);
+    border: 1px solid rgba(174, 195, 255, 0.12);
+    position: relative;
+    overflow: hidden;
+  }
+  .step-card.active {
+    background: rgba(31, 43, 71, 0.88);
+    border-color: rgba(174, 195, 255, 0.36);
+  }
+  .step-num {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: var(--peach-soft);
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .step-title {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 4px;
+  }
+  .step-desc {
+    font-size: 18px;
+    color: var(--text-dim);
+    line-height: 1.4;
+  }
+  .step-bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--blue), var(--peach));
+    width: 0%;
+  }
+  #s3-stage {
+    position: relative;
+    width: 1020px;
+    height: 820px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .s3-phone-slot {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    will-change: transform, opacity, filter;
+  }
+
+  /* Scene 4: Architecture Flow */
+  #s4-inner {
+    width: 100%;
+    height: 100%;
+    padding: 112px 104px 72px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  #flow-canvas {
+    position: relative;
+    width: 1680px;
+    height: 360px;
+    margin: 44px 0 42px;
+  }
+  #flow-svg {
+    position: absolute;
+    inset: 0;
+    width: 1680px;
+    height: 360px;
+    overflow: visible;
+  }
+  .flow-node {
+    position: absolute;
+    top: 84px;
+    width: 310px;
+    height: 192px;
+    padding: 28px 26px;
+    border-radius: 28px;
+    background: rgba(24, 32, 52, 0.88);
+    border: 1.5px solid rgba(174, 195, 255, 0.18);
+    box-shadow: 0 28px 60px -20px rgba(0,0,0,0.68);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .flow-node-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(52, 82, 175, 0.32);
+    border: 1px solid rgba(174, 195, 255, 0.25);
+  }
+  .flow-node-title {
+    font-size: 27px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 4px;
+  }
+  .flow-node-sub {
+    font-size: 17px;
+    color: var(--text-dim);
+    line-height: 1.35;
+  }
+  .flow-label {
+    position: absolute;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: rgba(16, 21, 36, 0.92);
+    border: 1px solid rgba(174, 195, 255, 0.25);
+  }
+  #tool-grid {
+    display: flex;
+    gap: 24px;
+    justify-content: center;
+  }
+  .tool-card {
+    width: 390px;
+    padding: 22px 26px;
+    border-radius: 22px;
+    background: rgba(24, 32, 52, 0.72);
+    border: 1px solid rgba(174, 195, 255, 0.16);
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .tool-name {
+    font-family: ui-monospace, "Liberation Mono", monospace;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 4px;
+  }
+  .tool-desc {
+    font-size: 16px;
+    color: var(--text-dim);
+  }
+  .status-pill {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 7px 13px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .status-pill.blue {
+    background: rgba(151, 180, 255, 0.16);
+    color: var(--blue);
+    border: 1px solid rgba(151, 180, 255, 0.3);
+  }
+  .status-pill.peach {
+    background: rgba(255, 172, 105, 0.16);
+    color: var(--peach-soft);
+    border: 1px solid rgba(255, 172, 105, 0.32);
+  }
+
+  /* Scene 5: Dual Phones (Truthful outcomes + Multi-backend) */
+  #s5-layout {
+    width: 100%;
+    height: 100%;
+    padding: 112px 96px 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 48px;
+  }
+  #s5-copy {
+    width: 560px;
+    flex-shrink: 0;
+  }
+  #s5-phones {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 42px;
+    position: relative;
+  }
+  .s5-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+  .phone-caption {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    padding: 9px 18px;
+    border-radius: 999px;
+    background: rgba(24, 32, 52, 0.8);
+    border: 1px solid var(--border);
+  }
+  .phone-caption.peach {
+    color: var(--peach-soft);
+    border-color: rgba(255, 172, 105, 0.32);
+    background: rgba(255, 172, 105, 0.1);
+  }
+
+  /* Scene 6: Closing */
+  #s6-settings-wrap {
+    position: absolute;
+    inset: 0;
+    padding: 108px 140px 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 80px;
+  }
+  #s6-outro {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .repo-line {
+    margin-top: 32px;
+    font-size: 22px;
+    color: var(--blue);
+    padding: 14px 28px;
+    border-radius: 999px;
+    background: rgba(27, 48, 98, 0.48);
+    border: 1px solid rgba(174, 195, 255, 0.28);
+    letter-spacing: 0.02em;
+  }
+  .feature-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    margin-top: 34px;
+  }
+  .feat-item {
+    padding: 18px 22px;
+    border-radius: 18px;
+    background: rgba(24, 32, 52, 0.72);
+    border: 1px solid var(--border);
+    font-size: 20px;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- Background -->
+  <div id="dot-grid"></div>
+  <div id="orb-peach" class="bg-orb"></div>
+  <div id="orb-blue" class="bg-orb"></div>
+  <div id="orb-indigo" class="bg-orb"></div>
+  <div id="vignette"></div>
+
+  <!-- Top Chrome -->
+  <div id="chrome">
+    <div class="chrome-brand">
+      <div class="chrome-tile">
+        <svg width="28" height="28" viewBox="0 0 64 64" fill="none">
+          <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+          <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+          <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+        </svg>
+      </div>
+      <div class="chrome-name">Ada</div>
+    </div>
+    <div id="chrome-chapter">Overview</div>
+  </div>
+
+  <!-- SCENE 1: Brand Intro (0.0 – 4.6s) -->
+  <section id="s1" class="scene">
+    <div id="s1-inner">
+      <div id="s1-logo-tile">
+        <div id="s1-ring"></div>
+        <svg width="112" height="112" viewBox="0 0 64 64" fill="none">
+          <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+          <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+          <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+        </svg>
+      </div>
+      <div id="s1-eyebrow" class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        Native Android &middot; Hermes &amp; OpenClaw
+      </div>
+      <h1 id="s1-title" class="serif-hero">Meet Ada.</h1>
+      <p id="s1-sub" class="subtitle">Personal AI assistants that can act on your phone — clearly, safely, and truthfully.</p>
+    </div>
+  </section>
+
+  <!-- SCENE 2: Welcome Showcase (4.4 – 10.6s) -->
+  <section id="s2" class="scene">
+    <div class="split-layout">
+      <div id="s2-copy" class="split-copy">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          Built for trust
+        </div>
+        <h2 class="serif-title">Calm, private,<br/>on your device.</h2>
+        <p class="subtitle" style="margin-top:26px;">
+          Choose a connected assistant and ask in plain language. Ada keeps phone execution, permissions, and encrypted credentials right on Android.
+        </p>
+        <div class="badge-stack">
+          <div id="s2-c1" class="chip"><span class="chip-dot peach"></span>Android Keystore encrypted</div>
+          <div id="s2-c2" class="chip"><span class="chip-dot"></span>Permission-aware actions</div>
+          <div id="s2-c3" class="chip"><span class="chip-dot green"></span>Local transcripts</div>
+        </div>
+      </div>
+      <div id="s2-phone-wrap" class="phone-wrap">
+        <div class="phone-glow"></div>
+        <div class="phone">
+          <div class="phone-screen">
+            <img src="./assets/welcome.png" alt="Ada welcome screen" />
+            <div class="phone-cam"></div>
+            <div class="phone-sheen"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCENE 3: Actions & Editable Voice (10.4 – 18.2s) -->
+  <section id="s3" class="scene">
+    <div id="s3-layout">
+      <div id="s3-left">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          Request &amp; review
+        </div>
+        <h2 class="serif-title" style="font-size:66px;">Tap, speak,<br/>then decide.</h2>
+        <div id="s3-steps">
+          <div id="st1" class="step-card">
+            <div class="step-num">01 &middot; Suggest</div>
+            <div class="step-title">One-tap action drafts</div>
+            <div class="step-desc">Flashlight, Timer, Alarm, and more drop straight into your message.</div>
+            <div id="st1-bar" class="step-bar"></div>
+          </div>
+          <div id="st2" class="step-card">
+            <div class="step-num">02 &middot; Dictate</div>
+            <div class="step-title">Editable voice transcript</div>
+            <div class="step-desc">Android speech fills your draft. Nothing is sent until you tap Send.</div>
+            <div id="st2-bar" class="step-bar"></div>
+          </div>
+          <div id="st3" class="step-card">
+            <div class="step-num">03 &middot; Review</div>
+            <div class="step-title">Stay in full control</div>
+            <div class="step-desc">Edit wording or cancel before Ada ever invokes an assistant turn.</div>
+            <div id="st3-bar" class="step-bar"></div>
+          </div>
+        </div>
+      </div>
+      <div id="s3-stage">
+        <div id="s3-p1" class="s3-phone-slot phone-wrap">
+          <div class="phone md">
+            <div class="phone-screen">
+              <img src="./assets/actions.png" alt="Ada actions sheet" />
+              <div class="phone-cam"></div>
+              <div class="phone-sheen"></div>
+            </div>
+          </div>
+        </div>
+        <div id="s3-p2" class="s3-phone-slot phone-wrap">
+          <div class="phone md">
+            <div class="phone-screen">
+              <img src="./assets/voice.png" alt="Ada voice dictation dialog" />
+              <div class="phone-cam"></div>
+              <div class="phone-sheen"></div>
+            </div>
+          </div>
+        </div>
+        <div id="s3-p3" class="s3-phone-slot phone-wrap">
+          <div class="phone md">
+            <div class="phone-screen">
+              <img src="./assets/draft.png" alt="Ada editable draft" />
+              <div class="phone-cam"></div>
+              <div class="phone-sheen"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCENE 4: Architecture Tool-Call Flow (18.0 – 24.4s) -->
+  <section id="s4" class="scene">
+    <div id="s4-inner">
+      <div id="s4-eyebrow" class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        Under the hood
+      </div>
+      <h2 id="s4-title" class="serif-title" style="font-size:68px;">Structured phone actions, end to end.</h2>
+
+      <div id="flow-canvas">
+        <svg id="flow-svg" viewBox="0 0 1680 360">
+          <defs>
+            <linearGradient id="fwdGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#97B4FF" />
+              <stop offset="100%" stop-color="#FFAC69" />
+            </linearGradient>
+            <linearGradient id="retGrad" x1="100%" y1="0%" x2="0%" y2="0%">
+              <stop offset="0%" stop-color="#7EE2B8" />
+              <stop offset="100%" stop-color="#AEC3FF" />
+            </linearGradient>
+            <filter id="glowOrb" x="-100%" y="-100%" width="300%" height="300%">
+              <feGaussianBlur stdDeviation="7" result="blur"/>
+              <feMerge>
+                <feMergeNode in="blur"/>
+                <feMergeNode in="SourceGraphic"/>
+              </feMerge>
+            </filter>
+          </defs>
+          <!-- Forward path above nodes -->
+          <path d="M 155 84 L 155 56 Q 155 44 167 44 L 1513 44 Q 1525 44 1525 56 L 1525 84" stroke="rgba(174,195,255,0.20)" stroke-width="2.5" fill="none" stroke-dasharray="7 7" />
+          <path d="M 611 84 L 611 44 M 1067 84 L 1067 44" stroke="rgba(174,195,255,0.22)" stroke-width="2.5" fill="none" stroke-dasharray="5 6" />
+          <path id="fwd-line" d="M 155 44 L 1525 44" stroke="url(#fwdGrad)" stroke-width="4" fill="none" stroke-linecap="round" />
+
+          <!-- Return path below nodes -->
+          <path d="M 1525 276 L 1525 304 Q 1525 316 1513 316 L 167 316 Q 155 316 155 304 L 155 276" stroke="rgba(126,226,184,0.18)" stroke-width="2.5" fill="none" stroke-dasharray="7 7" />
+          <path d="M 1067 276 L 1067 316 M 611 276 L 611 316" stroke="rgba(126,226,184,0.20)" stroke-width="2.5" fill="none" stroke-dasharray="5 6" />
+          <path id="ret-line" d="M 1525 316 L 155 316" stroke="url(#retGrad)" stroke-width="4" fill="none" stroke-linecap="round" />
+
+          <!-- Animated glowing orbs -->
+          <circle id="orb-fwd" cx="155" cy="44" r="9.5" fill="#FFBC89" filter="url(#glowOrb)" opacity="0" />
+          <circle id="orb-ret" cx="1525" cy="316" r="9.5" fill="#7EE2B8" filter="url(#glowOrb)" opacity="0" />
+        </svg>
+
+        <!-- Labels above/below -->
+        <div id="fl-fwd" class="flow-label" style="left:615px; top:-18px; color:#FFBC89;">ada_phone_call &middot; tool schema &amp; args</div>
+        <div id="fl-ret" class="flow-label" style="left:595px; top:340px; color:#7EE2B8;">confirmed &middot; handed_off &middot; unavailable</div>
+
+        <!-- 4 Nodes -->
+        <div id="fn1" class="flow-node" style="left:0px;">
+          <div class="flow-node-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#AEC3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div>
+            <div class="flow-node-title">You</div>
+            <div class="flow-node-sub">Typed message or editable voice draft</div>
+          </div>
+        </div>
+
+        <div id="fn2" class="flow-node" style="left:456px;">
+          <div class="flow-node-icon" style="background:rgba(255,172,105,0.16); border-color:rgba(255,172,105,0.34);">
+            <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+              <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+              <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+              <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+            </svg>
+          </div>
+          <div>
+            <div class="flow-node-title">Ada Client</div>
+            <div class="flow-node-sub">Advertises tools, validates call &amp; ID</div>
+          </div>
+        </div>
+
+        <div id="fn3" class="flow-node" style="left:912px;">
+          <div class="flow-node-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#AEC3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+          </div>
+          <div>
+            <div class="flow-node-title">Assistant</div>
+            <div class="flow-node-sub">Hermes or OpenClaw picks one tool</div>
+          </div>
+        </div>
+
+        <div id="fn4" class="flow-node" style="left:1370px;">
+          <div class="flow-node-icon" style="background:rgba(126,226,184,0.14); border-color:rgba(126,226,184,0.32);">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7EE2B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          </div>
+          <div>
+            <div class="flow-node-title">Android OS</div>
+            <div class="flow-node-sub">Checks permissions &amp; reports truth</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tool-grid">
+        <div id="tc1" class="tool-card">
+          <div>
+            <div class="tool-name">set_flashlight</div>
+            <div class="tool-desc">On, off, or toggle hardware torch</div>
+          </div>
+          <span class="status-pill peach">confirmed</span>
+        </div>
+        <div id="tc2" class="tool-card">
+          <div>
+            <div class="tool-name">set_timer</div>
+            <div class="tool-desc">Validated duration to Clock app</div>
+          </div>
+          <span class="status-pill blue">handed_off</span>
+        </div>
+        <div id="tc3" class="tool-card">
+          <div>
+            <div class="tool-name">set_alarm</div>
+            <div class="tool-desc">One-time local alarm handoff</div>
+          </div>
+          <span class="status-pill blue">handed_off</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCENE 5: Truthful Outcomes & Multi-Backend (24.2 – 31.2s) -->
+  <section id="s5" class="scene">
+    <div id="s5-layout">
+      <div id="s5-copy">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          One flow, any backend
+        </div>
+        <h2 class="serif-title" style="font-size:66px;">Same tools.<br/>Honest results.</h2>
+        <p class="subtitle" style="font-size:24px; margin-top:24px;">
+          If hardware is missing or a launch is blocked, Ada reports exactly what Android returned — never a fake success. Switch between Hermes, OpenClaw, and custom personas seamlessly.
+        </p>
+        <div class="badge-stack" style="margin-top:30px;">
+          <div class="chip"><span class="chip-dot peach"></span>Single execution per turn</div>
+          <div class="chip"><span class="chip-dot"></span>Shared catalog across backends</div>
+        </div>
+      </div>
+      <div id="s5-phones">
+        <div id="s5-col1" class="s5-col">
+          <div class="phone-wrap">
+            <div class="phone sm">
+              <div class="phone-screen">
+                <img src="./assets/unavailable.png" alt="Flashlight unavailable truthful reply" />
+                <div class="phone-cam"></div>
+                <div class="phone-sheen"></div>
+              </div>
+            </div>
+          </div>
+          <div class="phone-caption peach">Truthful failure state</div>
+        </div>
+
+        <div id="s5-col2" class="s5-col">
+          <div class="phone-wrap">
+            <div class="phone sm">
+              <div class="phone-screen">
+                <img id="s5-img-openclaw" src="./assets/openclaw.png" alt="OpenClaw tool lifecycle reply" />
+                <img id="s5-img-personas" src="./assets/personas.png" alt="Persona switcher" style="opacity:0;" />
+                <div class="phone-cam"></div>
+                <div class="phone-sheen"></div>
+              </div>
+            </div>
+          </div>
+          <div id="s5-cap2" class="phone-caption">OpenClaw &middot; tool result</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCENE 6: Settings + Outro Lockup (31.0 – 36.0s) -->
+  <section id="s6" class="scene">
+    <div id="s6-settings-wrap">
+      <div id="s6-left" style="max-width:740px;">
+        <div class="eyebrow">
+          <span class="eyebrow-dot"></span>
+          Ready for daily use
+        </div>
+        <h2 class="serif-title" style="font-size:68px;">Built for real<br/>Android phones.</h2>
+        <div class="feature-grid">
+          <div class="feat-item"><span class="chip-dot"></span>System, Light &amp; Dark themes</div>
+          <div class="feat-item"><span class="chip-dot peach"></span>Push alerts &amp; Ada calls</div>
+          <div class="feat-item"><span class="chip-dot green"></span>Signed in-app updates</div>
+          <div class="feat-item"><span class="chip-dot"></span>Goals &amp; usage opt-in</div>
+        </div>
+      </div>
+      <div id="s6-phone-wrap" class="phone-wrap">
+        <div class="phone-glow"></div>
+        <div class="phone md">
+          <div class="phone-screen">
+            <img src="./assets/settings.png" alt="Ada settings screen" />
+            <div class="phone-cam"></div>
+            <div class="phone-sheen"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="s6-outro" style="opacity:0;">
+      <div id="s6-logo" style="width:128px;height:128px;border-radius:34px;background:linear-gradient(155deg,#244080 0%,#15254C 100%);border:1.5px solid rgba(174,195,255,0.34);display:flex;align-items:center;justify-content:center;box-shadow:0 30px 80px -16px rgba(0,0,0,0.75),0 0 80px rgba(255,172,105,0.22);margin-bottom:36px;">
+        <svg width="86" height="86" viewBox="0 0 64 64" fill="none">
+          <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+          <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+          <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+        </svg>
+      </div>
+      <h1 class="serif-hero" style="font-size:96px;">Your phone, your rules.</h1>
+      <p class="subtitle" style="margin-top:20px; font-size:28px;">Kotlin &middot; Jetpack Compose &middot; Android 8.0+</p>
+      <div class="repo-line">github.com/NIRONMAN/ada</div>
+    </div>
+  </section>
+
+  <!-- Progress Bar -->
+  <div id="progress-track"><div id="progress-fill"></div></div>
+</div>
+
+<script>
+(() => {
+  const TOTAL = 36.0;
+  window.TOTAL_DURATION = TOTAL;
+
+  const clamp01 = (v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+  const seg = (t, a, b) => clamp01((t - a) / (b - a));
+  const lerp = (a, b, p) => a + (b - a) * p;
+  const easeOutCubic = (x) => 1 - Math.pow(1 - clamp01(x), 3);
+  const easeOutQuart = (x) => 1 - Math.pow(1 - clamp01(x), 4);
+  const easeInOutCubic = (x) => {
+    const p = clamp01(x);
+    return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+  };
+  const easeOutBack = (x) => {
+    const p = clamp01(x);
+    const c1 = 1.45;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+  };
+  const env = (t, a, b, fi = 0.5, fo = 0.5) => {
+    if (t < a || t > b) return 0;
+    const pin = fi > 0 ? clamp01((t - a) / fi) : 1;
+    const pout = fo > 0 ? clamp01((b - t) / fo) : 1;
+    return Math.min(easeOutCubic(pin), easeOutCubic(pout));
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  // Cache nodes
+  const dotGrid = $("dot-grid");
+  const orbPeach = $("orb-peach");
+  const orbBlue = $("orb-blue");
+  const orbIndigo = $("orb-indigo");
+  const chrome = $("chrome");
+  const chromeChapter = $("chrome-chapter");
+  const progressFill = $("progress-fill");
+
+  const s1 = $("s1"), s1Tile = $("s1-logo-tile"), s1Ring = $("s1-ring"), s1Eye = $("s1-eyebrow"), s1Title = $("s1-title"), s1Sub = $("s1-sub");
+  const s2 = $("s2"), s2Copy = $("s2-copy"), s2Phone = $("s2-phone-wrap"), s2c1 = $("s2-c1"), s2c2 = $("s2-c2"), s2c3 = $("s2-c3");
+  const s3 = $("s3"), s3Left = $("s3-left"), s3p1 = $("s3-p1"), s3p2 = $("s3-p2"), s3p3 = $("s3-p3");
+  const st1 = $("st1"), st2 = $("st2"), st3 = $("st3"), st1b = $("st1-bar"), st2b = $("st2-bar"), st3b = $("st3-bar");
+  const s4 = $("s4"), s4Eye = $("s4-eyebrow"), s4Title = $("s4-title");
+  const fwdLine = $("fwd-line"), retLine = $("ret-line"), orbFwd = $("orb-fwd"), orbRet = $("orb-ret");
+  const flFwd = $("fl-fwd"), flRet = $("fl-ret");
+  const fn1 = $("fn1"), fn2 = $("fn2"), fn3 = $("fn3"), fn4 = $("fn4");
+  const tc1 = $("tc1"), tc2 = $("tc2"), tc3 = $("tc3");
+  const s5 = $("s5"), s5Copy = $("s5-copy"), s5c1 = $("s5-col1"), s5c2 = $("s5-col2"), s5ImgOC = $("s5-img-openclaw"), s5ImgP = $("s5-img-personas"), s5Cap2 = $("s5-cap2");
+  const s6 = $("s6"), s6Set = $("s6-settings-wrap"), s6Left = $("s6-left"), s6Phone = $("s6-phone-wrap"), s6Outro = $("s6-outro"), s6Logo = $("s6-logo");
+
+  const LINE_LEN = 1370;
+  fwdLine.style.strokeDasharray = `${LINE_LEN}`;
+  retLine.style.strokeDasharray = `${LINE_LEN}`;
+
+  function chapterAt(t) {
+    if (t < 10.5) return "Overview";
+    if (t < 18.1) return "Actions & Voice";
+    if (t < 24.3) return "How It Works";
+    if (t < 31.1) return "Truth & Backends";
+    return "Daily Use";
+  }
+
+  window.seekToTime = function(tRaw) {
+    const t = Math.max(0, Math.min(TOTAL, tRaw));
+    progressFill.style.width = `${(t / TOTAL) * 100}%`;
+
+    // Ambient drift
+    const driftX = Math.sin(t * 0.25) * 28;
+    const driftY = Math.cos(t * 0.2) * 18;
+    dotGrid.style.transform = `translate3d(${driftX * 0.55}px, ${driftY * 0.55}px, 0)`;
+
+    const peachShiftX = lerp(0, 260, easeInOutCubic(seg(t, 4, 16))) - lerp(0, 320, easeInOutCubic(seg(t, 17, 26))) + lerp(0, 60, easeInOutCubic(seg(t, 28, 36)));
+    const peachShiftY = Math.sin(t * 0.35) * 35;
+    orbPeach.style.transform = `translate3d(${peachShiftX}px, ${peachShiftY}px, 0) scale(${1 + 0.08 * Math.sin(t * 0.45)})`;
+    orbBlue.style.transform = `translate3d(${-peachShiftX * 0.45}px, ${-driftY * 1.4}px, 0)`;
+    orbIndigo.style.transform = `translate3d(${driftX * 1.2}px, ${Math.sin(t * 0.3) * 40}px, 0)`;
+
+    // Top chrome visible during Scenes 2–5 + early 6
+    const chromeOp = env(t, 4.5, 33.4, 0.5, 0.45);
+    chrome.style.opacity = chromeOp.toFixed(3);
+    chromeChapter.textContent = chapterAt(t);
+
+    // ─── SCENE 1: Brand Intro (0.0 – 4.7s) ───────────────────────────────
+    const s1Op = env(t, 0.0, 4.7, 0.01, 0.65);
+    s1.style.opacity = s1Op.toFixed(3);
+    if (s1Op > 0) {
+      const pLogo = easeOutBack(seg(t, 0.1, 1.05));
+      const pRing = easeOutCubic(seg(t, 0.25, 1.6));
+      const pEye = easeOutCubic(seg(t, 0.55, 1.25));
+      const pTitle = easeOutQuart(seg(t, 0.72, 1.55));
+      const pSub = easeOutCubic(seg(t, 1.05, 1.9));
+      const outScale = lerp(1, 0.94, easeInOutCubic(seg(t, 4.0, 4.7)));
+      s1Tile.style.transform = `scale(${lerp(0.55, 1, pLogo) * outScale}) translateY(${lerp(36, 0, easeOutCubic(seg(t, 0.1, 0.9)))}px)`;
+      s1Ring.style.opacity = `${(1 - seg(t, 0.6, 2.2)) * 0.75 + 0.12 * Math.sin(t * 2.2)}`;
+      s1Ring.style.transform = `scale(${lerp(0.75, 1.28, pRing)})`;
+      s1Eye.style.opacity = pEye.toFixed(3);
+      s1Eye.style.transform = `translateY(${lerp(18, 0, pEye)}px)`;
+      s1Title.style.opacity = pTitle.toFixed(3);
+      s1Title.style.transform = `translateY(${lerp(32, 0, pTitle)}px) scale(${outScale})`;
+      s1Sub.style.opacity = pSub.toFixed(3);
+      s1Sub.style.transform = `translateY(${lerp(24, 0, pSub)}px)`;
+    }
+
+    // ─── SCENE 2: Welcome Showcase (4.35 – 10.7s) ────────────────────────
+    const s2Op = env(t, 4.35, 10.7, 0.6, 0.55);
+    s2.style.opacity = s2Op.toFixed(3);
+    if (s2Op > 0) {
+      const pIn = easeOutQuart(seg(t, 4.45, 5.5));
+      const pPh = easeOutQuart(seg(t, 4.6, 5.9));
+      const floatY = Math.sin((t - 4.5) * 1.15) * 8;
+      const rotY = lerp(-18, -7, pPh) + Math.sin(t * 0.5) * 2.2;
+      const rotX = lerp(8, 2, pPh);
+      s2Copy.style.transform = `translateX(${lerp(-42, 0, pIn)}px)`;
+      s2Phone.style.transform = `translateY(${lerp(72, 0, pPh) + floatY}px) rotateY(${rotY}deg) rotateX(${rotX}deg) scale(${lerp(0.92, 1, pPh)})`;
+      [s2c1, s2c2, s2c3].forEach((el, i) => {
+        const pc = easeOutCubic(seg(t, 5.15 + i * 0.22, 5.75 + i * 0.22));
+        el.style.opacity = pc.toFixed(3);
+        el.style.transform = `translateY(${lerp(20, 0, pc)}px)`;
+      });
+    }
+
+    // ─── SCENE 3: Actions & Editable Voice (10.35 – 18.25s) ──────────────
+    const s3Op = env(t, 10.35, 18.25, 0.55, 0.55);
+    s3.style.opacity = s3Op.toFixed(3);
+    if (s3Op > 0) {
+      const pLeft = easeOutQuart(seg(t, 10.45, 11.35));
+      s3Left.style.transform = `translateX(${lerp(-36, 0, pLeft)}px)`;
+
+      // Determine focus phase smoothly: 0 -> 1 -> 2
+      const f12 = easeInOutCubic(seg(t, 13.0, 13.85));
+      const f23 = easeInOutCubic(seg(t, 15.5, 16.35));
+      const activeIdx = t < 13.35 ? 0 : (t < 15.9 ? 1 : 2);
+      [st1, st2, st3].forEach((el, i) => el.classList.toggle("active", i === activeIdx));
+      st1b.style.width = `${seg(t, 10.6, 13.35) * 100}%`;
+      st2b.style.width = `${seg(t, 13.35, 15.9) * 100}%`;
+      st3b.style.width = `${seg(t, 15.9, 18.1) * 100}%`;
+
+      // Phone slot choreography (center = 0, left wing = -250, right wing = +250)
+      const pIn3 = easeOutQuart(seg(t, 10.45, 11.45));
+      const s1x = lerp(0, -250, f12) + lerp(0, -90, f23);
+      const s1sc = lerp(1.0, 0.80, f12) - 0.12 * f23;
+      const s1op = (1 - 0.42 * f12 - 0.34 * f23) * pIn3;
+      const s1z = activeIdx === 0 ? 30 : (activeIdx === 1 ? 16 : 8);
+
+      const s2x = lerp(250, 0, f12) + lerp(0, -250, f23);
+      const s2sc = lerp(0.80, 1.0, f12) + lerp(0, -0.20, f23);
+      const s2op = (0.58 + 0.42 * f12 - 0.42 * f23) * pIn3;
+      const s2z = activeIdx === 1 ? 30 : 18;
+
+      const s3x = lerp(340, 250, f12) + lerp(0, -250, f23);
+      const s3sc = lerp(0.68, 0.80, f12) + lerp(0, 0.20, f23);
+      const s3op = (0.24 + 0.34 * f12 + 0.42 * f23) * pIn3;
+      const s3z = activeIdx === 2 ? 30 : (activeIdx === 1 ? 16 : 8);
+
+      const fShift = Math.sin(t * 1.1) * 6;
+      s3p1.style.zIndex = String(s1z);
+      s3p1.style.opacity = s1op.toFixed(3);
+      s3p1.style.transform = `translate(-50%, -50%) translate3d(${s1x}px, ${fShift}px, 0) scale(${s1sc})`;
+
+      s3p2.style.zIndex = String(s2z);
+      s3p2.style.opacity = s2op.toFixed(3);
+      s3p2.style.transform = `translate(-50%, -50%) translate3d(${s2x}px, ${-fShift * 0.8}px, 0) scale(${s2sc})`;
+
+      s3p3.style.zIndex = String(s3z);
+      s3p3.style.opacity = s3op.toFixed(3);
+      s3p3.style.transform = `translate(-50%, -50%) translate3d(${s3x}px, ${fShift * 0.6}px, 0) scale(${s3sc})`;
+    }
+
+    // ─── SCENE 4: Architecture Tool-Call Flow (17.95 – 24.45s) ──────────
+    const s4Op = env(t, 17.95, 24.45, 0.55, 0.55);
+    s4.style.opacity = s4Op.toFixed(3);
+    if (s4Op > 0) {
+      const pH = easeOutQuart(seg(t, 18.05, 18.85));
+      s4Eye.style.opacity = pH.toFixed(3);
+      s4Title.style.opacity = pH.toFixed(3);
+      s4Title.style.transform = `translateY(${lerp(24, 0, pH)}px)`;
+
+      [fn1, fn2, fn3, fn4].forEach((el, i) => {
+        const pn = easeOutBack(seg(t, 18.25 + i * 0.14, 18.95 + i * 0.14));
+        el.style.opacity = clamp01(seg(t, 18.2 + i * 0.14, 18.7 + i * 0.14)).toFixed(3);
+        el.style.transform = `translateY(${lerp(28, 0, pn)}px) scale(${lerp(0.92, 1, pn)})`;
+      });
+
+      // Forward packet (19.0 -> 21.15)
+      const pFwd = easeInOutCubic(seg(t, 19.0, 21.15));
+      fwdLine.style.strokeDashoffset = `${LINE_LEN * (1 - pFwd)}`;
+      const fwdVis = t >= 18.95 && t <= 21.35 ? 1 : 0;
+      orbFwd.setAttribute("opacity", String(fwdVis));
+      orbFwd.setAttribute("cx", `${lerp(155, 1525, pFwd)}`);
+      flFwd.style.opacity = clamp01(seg(t, 19.0, 19.45)).toFixed(3);
+
+      // Return packet (21.25 -> 23.25)
+      const pRet = easeInOutCubic(seg(t, 21.25, 23.25));
+      retLine.style.strokeDashoffset = `${LINE_LEN * (1 - pRet)}`;
+      const retVis = t >= 21.2 && t <= 23.5 ? 1 : 0;
+      orbRet.setAttribute("opacity", String(retVis));
+      orbRet.setAttribute("cx", `${lerp(1525, 155, pRet)}`);
+      flRet.style.opacity = clamp01(seg(t, 21.25, 21.7)).toFixed(3);
+
+      // Light active node border
+      const nodes = [fn1, fn2, fn3, fn4];
+      const activeNode = t < 19.0 ? 0 : (t < 19.7 ? 0 : (t < 20.4 ? 1 : (t < 21.1 ? 2 : (t < 21.8 ? 3 : (t < 22.4 ? 2 : (t < 23.0 ? 1 : 0))))));
+      nodes.forEach((el, i) => {
+        const hi = i === activeNode && t >= 19.0 && t <= 23.6;
+        el.style.borderColor = hi ? "rgba(255, 188, 137, 0.75)" : "rgba(174, 195, 255, 0.18)";
+        el.style.boxShadow = hi
+          ? "0 28px 70px -18px rgba(255,172,105,0.28), 0 0 0 1px rgba(255,172,105,0.35)"
+          : "0 28px 60px -20px rgba(0,0,0,0.68)";
+      });
+
+      [tc1, tc2, tc3].forEach((el, i) => {
+        const pt = easeOutCubic(seg(t, 21.4 + i * 0.22, 22.05 + i * 0.22));
+        el.style.opacity = pt.toFixed(3);
+        el.style.transform = `translateY(${lerp(24, 0, pt)}px)`;
+      });
+    }
+
+    // ─── SCENE 5: Truthful Outcomes & Backends (24.15 – 31.25s) ──────────
+    const s5Op = env(t, 24.15, 31.25, 0.55, 0.55);
+    s5.style.opacity = s5Op.toFixed(3);
+    if (s5Op > 0) {
+      const pCopy = easeOutQuart(seg(t, 24.25, 25.1));
+      const p1 = easeOutQuart(seg(t, 24.35, 25.35));
+      const p2 = easeOutQuart(seg(t, 24.6, 25.65));
+      const floatA = Math.sin(t * 1.1) * 6;
+      s5Copy.style.transform = `translateX(${lerp(-36, 0, pCopy)}px)`;
+      s5c1.style.transform = `translateY(${lerp(56, 0, p1) + floatA}px) rotateY(4deg)`;
+      s5c1.style.opacity = p1.toFixed(3);
+      s5c2.style.transform = `translateY(${lerp(72, 0, p2) - floatA * 0.85}px) rotateY(-4deg)`;
+      s5c2.style.opacity = p2.toFixed(3);
+
+      // Smooth crossfade on right phone: OpenClaw tool reply -> Persona selector
+      const swap = easeInOutCubic(seg(t, 27.6, 28.35));
+      s5ImgOC.style.opacity = (1 - swap).toFixed(3);
+      s5ImgP.style.opacity = swap.toFixed(3);
+      s5Cap2.textContent = swap < 0.5 ? "OpenClaw · tool result" : "Hermes · OpenClaw · Personas";
+    }
+
+    // ─── SCENE 6: Settings & Outro (30.95 – 36.0s) ───────────────────────
+    const s6Op = env(t, 30.95, 36.0, 0.55, 0.01);
+    s6.style.opacity = s6Op.toFixed(3);
+    if (s6Op > 0) {
+      const setFade = env(t, 30.95, 33.75, 0.5, 0.55);
+      s6Set.style.opacity = setFade.toFixed(3);
+      const pS6L = easeOutQuart(seg(t, 31.05, 31.85));
+      const pS6P = easeOutQuart(seg(t, 31.15, 32.05));
+      s6Left.style.transform = `translateX(${lerp(-36, 0, pS6L)}px)`;
+      s6Phone.style.transform = `translateY(${lerp(56, 0, pS6P)}px) rotateY(-6deg)`;
+
+      const outroIn = easeOutQuart(seg(t, 33.35, 34.35));
+      s6Outro.style.opacity = outroIn.toFixed(3);
+      s6Outro.style.transform = `translateY(${lerp(28, 0, outroIn)}px) scale(${lerp(0.95, 1, outroIn)})`;
+      s6Logo.style.transform = `scale(${lerp(0.75, 1, easeOutBack(seg(t, 33.4, 34.25)))})`;
+    }
+  };
+
+  // Initial paint at t=0
+  window.seekToTime(0);
+
+  // Interactive preview mode when opened with ?play=1
+  if (new URLSearchParams(location.search).get("play") === "1") {
+    const start = performance.now();
+    const tick = (now) => {
+      const elapsed = ((now - start) / 1000) % TOTAL;
+      window.seekToTime(elapsed);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+</body>
+</html>

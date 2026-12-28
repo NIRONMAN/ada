@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1" />
+<title>Ada — Live Walkthrough Demo</title>
+<style>
+  @font-face {
+    font-family: "AdaSerif";
+    src: url("./assets/liberation_serif_regular.ttf") format("truetype");
+    font-weight: 400;
+  }
+  @font-face {
+    font-family: "AdaSans";
+    src: url("./assets/liberation_sans_regular.ttf") format("truetype");
+    font-weight: 400;
+  }
+  @font-face {
+    font-family: "AdaSans";
+    src: url("./assets/liberation_sans_bold.ttf") format("truetype");
+    font-weight: 700;
+  }
+
+  :root {
+    --bg: #0A0F1C;
+    --navy: #1B3062;
+    --surface: rgba(19, 26, 44, 0.86);
+    --border: rgba(174, 195, 255, 0.18);
+    --text: #EEF1FF;
+    --text-dim: #B5C1DD;
+    --blue: #AEC3FF;
+    --peach: #FFAC69;
+    --peach-soft: #FFBC89;
+    --mint: #7EE2B8;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "AdaSans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Pure radial-gradient background — zero CSS blur() passes so Chromium renders 6x faster! */
+  #stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background:
+      radial-gradient(650px 650px at 78% 28%, rgba(72, 108, 210, 0.24) 0%, rgba(16, 21, 36, 0) 70%),
+      radial-gradient(560px 560px at 26% 72%, rgba(255, 172, 105, 0.14) 0%, rgba(16, 21, 36, 0) 70%),
+      radial-gradient(900px 700px at 50% 45%, #16213B 0%, #0D1322 58%, #080C16 100%);
+  }
+
+  #dot-grid {
+    position: absolute;
+    inset: -60px;
+    background-image: radial-gradient(rgba(174, 195, 255, 0.11) 1.25px, transparent 1.25px);
+    background-size: 46px 46px;
+    pointer-events: none;
+  }
+
+  /* Soft atmospheric light behind the phone (no filter blur!) */
+  #phone-aura {
+    position: absolute;
+    width: 960px;
+    height: 960px;
+    left: 50%;
+    top: 48%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle, rgba(151, 180, 255, 0.22) 0%, rgba(255, 172, 105, 0.08) 38%, rgba(10, 15, 28, 0) 68%);
+    pointer-events: none;
+  }
+
+  /* Top bar */
+  #topbar {
+    position: absolute;
+    top: 38px;
+    left: 60px;
+    right: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 40;
+    opacity: 0;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+  }
+  .brand-tile {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #213A75 0%, #16264E 100%);
+    border: 1px solid rgba(174, 195, 255, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .brand-name {
+    font-family: "AdaSerif", serif;
+    font-size: 27px;
+    letter-spacing: -0.01em;
+  }
+  .live-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 18px;
+    border-radius: 999px;
+    background: rgba(19, 26, 44, 0.78);
+    border: 1px solid var(--border);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--blue);
+  }
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--mint);
+    box-shadow: 0 0 10px rgba(126, 226, 184, 0.85);
+  }
+
+  /* Left chapter rail (Screen-Studio style subtle guide) */
+  #rail {
+    position: absolute;
+    left: 60px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 310px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 30;
+    opacity: 0;
+  }
+  .rail-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    color: rgba(181, 193, 221, 0.45);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .rail-item.active {
+    background: rgba(25, 34, 58, 0.86);
+    border-color: rgba(174, 195, 255, 0.28);
+    color: var(--text);
+  }
+  .rail-item.done {
+    color: rgba(174, 195, 255, 0.68);
+  }
+  .rail-num {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: rgba(174, 195, 255, 0.08);
+    border: 1px solid rgba(174, 195, 255, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .rail-item.active .rail-num {
+    background: rgba(255, 172, 105, 0.22);
+    border-color: rgba(255, 172, 105, 0.52);
+    color: var(--peach-soft);
+  }
+  .rail-item.done .rail-num {
+    background: rgba(126, 226, 184, 0.14);
+    border-color: rgba(126, 226, 184, 0.36);
+    color: var(--mint);
+  }
+
+  /* Camera viewport wrapping the real Android phone (720x1280 ratio = 9:16) */
+  #camera-rig {
+    position: absolute;
+    left: 50%;
+    top: 47%;
+    width: 472px;
+    height: 834px;
+    margin-left: -236px;
+    margin-top: -417px;
+    transform-origin: center center;
+    will-change: transform, opacity;
+    z-index: 20;
+    opacity: 0;
+  }
+
+  .phone-shell {
+    position: relative;
+    width: 472px;
+    height: 834px;
+    padding: 16px;
+    border-radius: 50px;
+    background: linear-gradient(145deg, #4B5B7D 0%, #1C2538 30%, #0D1320 72%, #394868 100%);
+    box-shadow:
+      0 42px 92px -18px rgba(0, 0, 0, 0.85),
+      0 14px 36px -10px rgba(27, 48, 98, 0.55),
+      inset 0 0 0 1.5px rgba(255, 255, 255, 0.18);
+  }
+  .phone-shell::before {
+    content: "";
+    position: absolute;
+    right: -3px;
+    top: 190px;
+    width: 3px;
+    height: 66px;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(180deg, #5A6B90, #232D44);
+  }
+  .phone-shell::after {
+    content: "";
+    position: absolute;
+    right: -3px;
+    top: 280px;
+    width: 3px;
+    height: 112px;
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(180deg, #5A6B90, #232D44);
+  }
+
+  .phone-screen {
+    position: relative;
+    width: 440px;   /* 720 * 0.6111 */
+    height: 782px;  /* 1280 * 0.6111 — exact 720:1280 ratio! (actually 440/782.22) */
+    margin: 10px auto 0;
+    border-radius: 34px;
+    overflow: hidden;
+    background: #0D1220;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.65);
+  }
+  #screen-img {
+    width: 440px;
+    height: 782px;
+    display: block;
+    object-fit: cover;
+  }
+
+  /* Subtle top bezel earpiece + sensor dot (classic Redmi look!) */
+  .bezel-top {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .speaker-slot {
+    width: 44px;
+    height: 4px;
+    border-radius: 4px;
+    background: rgba(174, 195, 255, 0.22);
+  }
+  .cam-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #0A0E17;
+    border: 1px solid rgba(174, 195, 255, 0.22);
+  }
+
+  .phone-sheen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(128deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 32%, rgba(255,255,255,0) 80%, rgba(174,195,255,0.04) 100%);
+    pointer-events: none;
+    z-index: 4;
+  }
+
+  /* Screen-Studio Fingertip Touch Cursor & Expanding Ripple (inside phone-screen coordinates!) */
+  #touch-cursor {
+    position: absolute;
+    width: 30px;
+    height: 30px;
+    margin-left: -15px;
+    margin-top: -15px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 246, 228, 0.92) 0%, rgba(255, 188, 137, 0.52) 55%, rgba(255, 172, 105, 0) 100%);
+    border: 2px solid rgba(255, 246, 228, 0.92);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 18px rgba(255, 172, 105, 0.65);
+    pointer-events: none;
+    z-index: 12;
+    opacity: 0;
+  }
+  #tap-ripple {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    margin-top: -11px;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 188, 137, 0.95);
+    background: rgba(255, 172, 105, 0.20);
+    pointer-events: none;
+    z-index: 11;
+    opacity: 0;
+  }
+
+  /* Focus ring highlight around zoomed control */
+  #focus-badge {
+    position: absolute;
+    right: 64px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 310px;
+    padding: 20px 22px;
+    border-radius: 20px;
+    background: rgba(18, 25, 42, 0.86);
+    border: 1px solid rgba(255, 172, 105, 0.30);
+    box-shadow: 0 22px 48px -16px rgba(0, 0, 0, 0.7);
+    z-index: 30;
+    opacity: 0;
+  }
+  #fb-kicker {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--peach-soft);
+    margin-bottom: 6px;
+  }
+  #fb-title {
+    font-family: "AdaSerif", serif;
+    font-size: 30px;
+    color: var(--text);
+    line-height: 1.12;
+    margin-bottom: 8px;
+  }
+  #fb-body {
+    font-size: 16px;
+    line-height: 1.45;
+    color: var(--text-dim);
+  }
+
+  /* Live Bottom Subtitle Bar (Screen-Studio / modern product demo style) */
+  #subtitle-wrap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 42px;
+    display: flex;
+    justify-content: center;
+    padding: 0 120px;
+    z-index: 45;
+    pointer-events: none;
+    opacity: 0;
+  }
+  #subtitle-box {
+    max-width: 1160px;
+    padding: 15px 30px;
+    border-radius: 18px;
+    background: rgba(9, 13, 24, 0.88);
+    border: 1px solid rgba(174, 195, 255, 0.24);
+    box-shadow: 0 18px 46px -12px rgba(0, 0, 0, 0.8);
+    font-size: 26px;
+    line-height: 1.35;
+    color: var(--text);
+    text-align: center;
+    letter-spacing: -0.005em;
+  }
+  #subtitle-box .hl {
+    color: var(--peach-soft);
+    font-weight: 700;
+  }
+
+  /* Intro & Outro overlays */
+  .card-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    z-index: 50;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .logo-hero {
+    width: 140px;
+    height: 140px;
+    border-radius: 36px;
+    background: linear-gradient(155deg, #244080 0%, #15254C 100%);
+    border: 1.5px solid rgba(174, 195, 255, 0.34);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 30px 80px -16px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    margin-bottom: 34px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--peach-soft);
+    padding: 8px 18px;
+    border-radius: 999px;
+    background: rgba(255, 172, 105, 0.10);
+    border: 1px solid rgba(255, 172, 105, 0.28);
+    margin-bottom: 20px;
+  }
+  .hero-title {
+    font-family: "AdaSerif", serif;
+    font-size: 112px;
+    font-weight: 400;
+    letter-spacing: -0.025em;
+    line-height: 1.0;
+    margin-bottom: 18px;
+  }
+  .hero-sub {
+    font-size: 28px;
+    color: var(--text-dim);
+    max-width: 760px;
+    line-height: 1.42;
+  }
+  .repo-pill {
+    margin-top: 30px;
+    font-size: 21px;
+    color: var(--blue);
+    padding: 13px 26px;
+    border-radius: 999px;
+    background: rgba(27, 48, 98, 0.48);
+    border: 1px solid rgba(174, 195, 255, 0.28);
+  }
+
+  /* Progress line */
+  #progress-track {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 4px;
+    background: rgba(174, 195, 255, 0.08);
+    z-index: 60;
+  }
+  #progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #97B4FF 0%, #FFAC69 100%);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="dot-grid"></div>
+  <div id="phone-aura"></div>
+
+  <!-- Topbar -->
+  <div id="topbar">
+    <div class="brand-row">
+      <div class="brand-tile">
+        <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+          <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+          <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+          <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+        </svg>
+      </div>
+      <div class="brand-name">Ada</div>
+    </div>
+    <div class="live-pill">
+      <span class="live-dot"></span>
+      <span id="device-label">Redmi 4X &middot; Live Capture</span>
+    </div>
+  </div>
+
+  <!-- Left Chapter Rail -->
+  <div id="rail">
+    <div class="rail-item" data-i="0"><span class="rail-num">1</span>Home &amp; Chat</div>
+    <div class="rail-item" data-i="1"><span class="rail-num">2</span>Actions Sheet</div>
+    <div class="rail-item" data-i="2"><span class="rail-num">3</span>Editable Draft</div>
+    <div class="rail-item" data-i="3"><span class="rail-num">4</span>Voice Dictation</div>
+    <div class="rail-item" data-i="4"><span class="rail-num">5</span>Personas</div>
+    <div class="rail-item" data-i="5"><span class="rail-num">6</span>Menu &amp; Goals</div>
+    <div class="rail-item" data-i="6"><span class="rail-num">7</span>Settings</div>
+  </div>
+
+  <!-- Right Callout Card -->
+  <div id="focus-badge">
+    <div id="fb-kicker">Step 1</div>
+    <div id="fb-title">Start a chat</div>
+    <div id="fb-body">Hermes is connected and ready for typed or spoken requests.</div>
+  </div>
+
+  <!-- Camera-Rig Phone -->
+  <div id="camera-rig">
+    <div class="phone-shell">
+      <div class="bezel-top">
+        <div class="cam-dot"></div>
+        <div class="speaker-slot"></div>
+      </div>
+      <div class="phone-screen">
+        <img id="screen-img" src="./assets/r_newchat.png" alt="Ada screen" />
+        <div id="tap-ripple"></div>
+        <div id="touch-cursor"></div>
+        <div class="phone-sheen"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Subtitles -->
+  <div id="subtitle-wrap">
+    <div id="subtitle-box"></div>
+  </div>
+
+  <!-- Intro Card -->
+  <div id="intro" class="card-overlay">
+    <div class="logo-hero">
+      <svg width="96" height="96" viewBox="0 0 64 64" fill="none">
+        <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+        <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+        <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+      </svg>
+    </div>
+    <div class="eyebrow">Live Android Walkthrough</div>
+    <h1 class="hero-title">Using Ada.</h1>
+    <p class="hero-sub">A guided tour recorded straight from a physical Android phone — actions, voice, personas, goals, and settings.</p>
+  </div>
+
+  <!-- Outro Card -->
+  <div id="outro" class="card-overlay">
+    <div class="logo-hero" style="width:124px;height:124px;border-radius:32px;">
+      <svg width="84" height="84" viewBox="0 0 64 64" fill="none">
+        <path fill="#FFAC69" d="M15,32a17,17 0,1 1,34 0C36,40 26,21 15,32"/>
+        <path fill="#FEF6E4" d="M11,37C26,21 36,45 53,31C43,53 26,30 11,42Z"/>
+        <path fill="#97B4FF" d="M15,46C25,36 37,51 48,42C38,57 25,43 15,49Z"/>
+      </svg>
+    </div>
+    <h1 class="hero-title" style="font-size:94px;">Your phone, your rules.</h1>
+    <p class="hero-sub">Real Android execution &middot; Honest results &middot; Open source</p>
+    <div class="repo-pill">github.com/NIRONMAN/ada</div>
+  </div>
+
+  <div id="progress-track"><div id="progress-fill"></div></div>
+</div>
+
+<!-- Timeline config injected by render_v2.ts via window.DEMO_DATA -->
+<script src="./out/timeline_data.js"></script>
+<script>
+(() => {
+  const DATA = window.DEMO_DATA || {
+    introDur: 2.6,
+    clipDur: 24.0,
+    outroDur: 3.0,
+    frameCount: 1,
+    frameDir: "./out/clip_frames",
+    events: [],
+  };
+  const INTRO = DATA.introDur;
+  const CLIP = DATA.clipDur;
+  const OUTRO = DATA.outroDur;
+  const TOTAL = INTRO + CLIP + OUTRO;
+  window.TOTAL_DURATION = TOTAL;
+
+  const PHONE_W = 440;
+  const PHONE_H = 782;
+  const DEV_W = 720;
+  const DEV_H = 1280;
+  const SX = PHONE_W / DEV_W;
+  const SY = PHONE_H / DEV_H;
+
+  const clamp01 = (v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+  const seg = (t, a, b) => clamp01((t - a) / (b - a));
+  const lerp = (a, b, p) => a + (b - a) * p;
+  const easeOutCubic = (x) => 1 - Math.pow(1 - clamp01(x), 3);
+  const easeInOutCubic = (x) => {
+    const p = clamp01(x);
+    return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+  };
+  const env = (t, a, b, fi = 0.45, fo = 0.45) => {
+    if (t < a || t > b) return 0;
+    return Math.min(easeOutCubic(seg(t, a, a + fi)), easeOutCubic(seg(b - t, 0, fo)));
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const screenImg = $("screen-img");
+  const cameraRig = $("camera-rig");
+  const topbar = $("topbar");
+  const rail = $("rail");
+  const railItems = Array.from(document.querySelectorAll(".rail-item"));
+  const focusBadge = $("focus-badge");
+  const fbKicker = $("fb-kicker"), fbTitle = $("fb-title"), fbBody = $("fb-body");
+  const subtitleWrap = $("subtitle-wrap"), subtitleBox = $("subtitle-box");
+  const intro = $("intro"), outro = $("outro");
+  const progressFill = $("progress-fill");
+  const touchCursor = $("touch-cursor"), tapRipple = $("tap-ripple");
+  const dotGrid = $("dot-grid");
+
+  // Map event label -> timestamp (fallback defaults match record_redmi.sh)
+  const evMap = {};
+  for (const ev of DATA.events) evMap[ev.label] = ev;
+  const T = (label, fallback) => (evMap[label] ? evMap[label].t : fallback);
+
+  const tActions = T("actions_open", 1.8);
+  const tTimer = T("actions_timer", 4.3);
+  const tMic = T("mic_open", 6.6);
+  const tMicCancel = T("mic_cancel", 9.2);
+  const tPersona = T("persona_open", 10.4);
+  const tPersonaClose = T("persona_close", 12.8);
+  const tDrawer = T("drawer_open", 13.8);
+  const tGoals = T("goals_open", 16.2);
+  const tSettings = 19.4; // crisp real Redmi 4X Settings card transition
+  const tSettingsEnd = CLIP;
+
+  // Camera keyframes in clip-local time: [t, scale, panX(px), panY(px)]
+  // Positive panY moves phone DOWN (zooming into top bar); negative moves phone UP (zooming into bottom sheet).
+  const camKeys = [
+    [0.0,                 1.00,   0,    0],
+    [tActions - 0.15,     1.02,   0,    0],
+    [tActions + 0.55,     1.42,   0, -175],  // zoom into Actions bottom sheet
+    [tTimer + 0.45,       1.38,   0, -195],  // stay zoomed on editable composer draft
+    [tMic + 0.50,         1.36,   0,   10],  // zoom onto Dictate privacy dialog
+    [tMicCancel + 0.25,   1.08,   0,   20],
+    [tPersona + 0.50,     1.42, -135, 195],  // zoom into top-right Persona dropdown!
+    [tPersonaClose + 0.3, 1.04,   0,    0],
+    [tDrawer + 0.50,      1.32,  110,  45],  // zoom into left Navigation Drawer
+    [tGoals + 0.55,       1.12,   0,   15],  // show Goals screen clearly
+    [tSettings - 0.15,    1.04,   0,    0],
+    [tSettings + 0.55,    1.18,   0,   45],  // zoom smoothly onto Settings cards & tabs
+    [tSettingsEnd - 0.45, 1.00,   0,    0],
+    [CLIP,                0.96,   0,    0],
+  ];
+
+  function sampleCam(ct) {
+    if (ct <= camKeys[0][0]) return camKeys[0];
+    for (let i = 0; i < camKeys.length - 1; i++) {
+      const a = camKeys[i], b = camKeys[i + 1];
+      if (ct >= a[0] && ct <= b[0]) {
+        const p = easeInOutCubic((ct - a[0]) / Math.max(0.001, b[0] - a[0]));
+        return [
+          ct,
+          lerp(a[1], b[1], p),
+          lerp(a[2], b[2], p),
+          lerp(a[3], b[3], p),
+        ];
+      }
+    }
+    return camKeys[camKeys.length - 1];
+  }
+
+  // Step / Callout / Subtitle cues in clip-local time
+  const cues = [
+    {
+      a: 0.0, b: tActions, idx: 0,
+      kicker: "Home", title: "Ready to help",
+      body: "Hermes is connected with quick starter prompts and clean local chats.",
+      sub: 'Open Ada to a clean chat — <span class="hl">Hermes is connected</span> and ready for your request.'
+    },
+    {
+      a: tActions, b: tTimer, idx: 1,
+      kicker: "Actions sheet", title: "One-tap phone actions",
+      body: "Flashlight, Timer, Alarm, Reminder, Camera, and Ada alerts sit one tap away.",
+      sub: 'Tap <span class="hl">Actions</span> to pull up quick phone actions like Flashlight, Timer, and Alarm.'
+    },
+    {
+      a: tTimer, b: tMic, idx: 2,
+      kicker: "Editable draft", title: "You stay in control",
+      body: "Picking an action only fills your message draft — edit before sending.",
+      sub: 'Tap <span class="hl">Timer</span> — Ada fills an editable draft instead of running anything behind your back.'
+    },
+    {
+      a: tMic, b: tPersona, idx: 3,
+      kicker: "Voice input", title: "Transparent dictation",
+      body: "Ada explains how speech is processed and lets you review every word first.",
+      sub: 'Tap the <span class="hl">microphone</span> to dictate — Ada shows a clear privacy notice before listening.'
+    },
+    {
+      a: tPersona, b: tDrawer, idx: 4,
+      kicker: "Multi-assistant", title: "Switch personas live",
+      body: "Jump between Hermes, OpenClaw, and custom personas right from the chat bar.",
+      sub: 'Tap the top-right <span class="hl">persona avatar</span> to switch between Hermes, OpenClaw, or custom profiles.'
+    },
+    {
+      a: tDrawer, b: tGoals, idx: 5,
+      kicker: "Navigation", title: "Everything in one menu",
+      body: "Jump between Chat, Goals, Personas, Saved chats, and Settings.",
+      sub: 'Open the <span class="hl">menu drawer</span> to navigate chats, personas, daily Goals, and Settings.'
+    },
+    {
+      a: tGoals, b: tSettings, idx: 5,
+      kicker: "Goals", title: "Daily focus & limits",
+      body: "Set screen-time limits across selected apps and log daily targets locally.",
+      sub: 'Select <span class="hl">Goals</span> to set daily screen-time limits and track targets right on Android.'
+    },
+    {
+      a: tSettings, b: CLIP + 0.5, idx: 6,
+      kicker: "Settings", title: "Private & configurable",
+      body: "Switch Hermes/OpenClaw tabs, choose models, appearance, alerts, and updates.",
+      sub: 'Open <span class="hl">Settings</span> to switch backends, pick models, theme, notifications, and in-app updates.'
+    },
+  ];
+
+  // Filter real tap events inside the live-recorded clip window
+  const taps = DATA.events.filter((e) => e.label !== "end" && e.t < tSettings - 0.15);
+  let lastFrameSrc = "";
+
+  window.seekToTime = function(tRaw) {
+    const t = Math.max(0, Math.min(TOTAL, tRaw));
+    progressFill.style.width = `${(t / TOTAL) * 100}%`;
+    dotGrid.style.transform = `translate3d(${Math.sin(t * 0.25) * 18}px, ${Math.cos(t * 0.2) * 12}px, 0)`;
+
+    // Intro card
+    const introOp = env(t, 0, INTRO + 0.35, 0.01, 0.5);
+    intro.style.opacity = introOp.toFixed(3);
+    intro.style.transform = `scale(${lerp(0.96, 1, easeOutCubic(seg(t, 0, 0.9)))}) translateY(${lerp(18, 0, easeOutCubic(seg(t, 0, 0.8)))}px)`;
+
+    // Outro card
+    const outroStart = INTRO + CLIP - 0.3;
+    const outroOp = env(t, outroStart, TOTAL, 0.55, 0.01);
+    outro.style.opacity = outroOp.toFixed(3);
+    outro.style.transform = `translateY(${lerp(24, 0, easeOutCubic(seg(t, outroStart, outroStart + 0.8)))}px)`;
+
+    // Main live walkthrough stage
+    const stageOp = env(t, INTRO - 0.25, INTRO + CLIP + 0.25, 0.45, 0.45);
+    topbar.style.opacity = stageOp.toFixed(3);
+    rail.style.opacity = stageOp.toFixed(3);
+    focusBadge.style.opacity = stageOp.toFixed(3);
+    cameraRig.style.opacity = stageOp.toFixed(3);
+    subtitleWrap.style.opacity = env(t, INTRO + 0.1, INTRO + CLIP - 0.15, 0.35, 0.35).toFixed(3);
+
+    const ct = Math.max(0, Math.min(CLIP, t - INTRO));
+
+    // Swap exact extracted frame from real Redmi 4X recording (+ clean Settings end-card)
+    let nextSrc = "";
+    if (ct >= tSettings) {
+      nextSrc = "./assets/r_settings.png";
+    } else if (DATA.frameCount > 1) {
+      const fIdx = Math.min(DATA.frameCount, Math.max(1, Math.floor((ct / tSettings) * DATA.frameCount) + 1));
+      nextSrc = `${DATA.frameDir}/f_${String(fIdx).padStart(4, "0")}.jpg`;
+    }
+    if (nextSrc && nextSrc !== lastFrameSrc) {
+      screenImg.src = nextSrc;
+      lastFrameSrc = nextSrc;
+    }
+
+    // Apply smooth Screen-Studio camera pan & zoom
+    const [, sc, px, py] = sampleCam(ct);
+    const enterY = lerp(52, 0, easeOutCubic(seg(t, INTRO - 0.25, INTRO + 0.55)));
+    cameraRig.style.transform = `translate3d(${px.toFixed(1)}px, ${(py + enterY).toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+
+    // Active chapter + subtitle + right callout card
+    let active = cues[0];
+    for (const c of cues) {
+      if (ct >= c.a && ct < c.b) { active = c; break; }
+    }
+    railItems.forEach((el, i) => {
+      el.classList.toggle("active", i === active.idx);
+      el.classList.toggle("done", i < active.idx);
+    });
+    fbKicker.textContent = active.kicker;
+    fbTitle.textContent = active.title;
+    fbBody.textContent = active.body;
+    subtitleBox.innerHTML = active.sub;
+
+    // Animated fingertip cursor gliding between REAL tapped coordinates + expanding ripple on tap!
+    if (taps.length > 0 && ct >= Math.max(0, taps[0].t - 0.55) && ct <= taps[taps.length - 1].t + 0.85) {
+      let curX = taps[0].x, curY = taps[0].y;
+      let cursorScale = 1;
+      let cursorOp = 0.92;
+
+      // Determine position by gliding smoothly during the 0.45s BEFORE each tap
+      let found = false;
+      for (let i = 0; i < taps.length; i++) {
+        const tap = taps[i];
+        const prev = i > 0 ? taps[i - 1] : { t: tap.t - 0.6, x: 360, y: 980 };
+        const glideStart = Math.max(prev.t + 0.22, tap.t - 0.48);
+        if (ct >= glideStart && ct <= tap.t) {
+          const p = easeInOutCubic(seg(ct, glideStart, tap.t));
+          curX = lerp(prev.x, tap.x, p);
+          curY = lerp(prev.y, tap.y, p);
+          found = true;
+          break;
+        }
+        if (ct > tap.t && (i === taps.length - 1 || ct < Math.max(tap.t + 0.22, taps[i + 1].t - 0.48))) {
+          curX = tap.x;
+          curY = tap.y;
+          // Fade softly while holding on screen after tap
+          const hold = ct - tap.t;
+          cursorScale = hold < 0.14 ? lerp(0.76, 1.0, hold / 0.14) : 1.0;
+          cursorOp = hold > 0.55 ? lerp(0.92, 0.0, seg(hold, 0.55, 0.95)) : 0.92;
+          found = true;
+          break;
+        }
+      }
+      touchCursor.style.opacity = found ? cursorOp.toFixed(3) : "0";
+      touchCursor.style.left = `${(curX * SX).toFixed(1)}px`;
+      touchCursor.style.top = `${(curY * SY).toFixed(1)}px`;
+      touchCursor.style.transform = `scale(${cursorScale.toFixed(3)})`;
+
+      // Expanding ripple ring right at the moment of the most recent tap
+      let activeTap = null;
+      for (const tap of taps) {
+        if (ct >= tap.t - 0.02 && ct <= tap.t + 0.55) { activeTap = tap; break; }
+      }
+      if (activeTap) {
+        const rp = seg(ct, activeTap.t, activeTap.t + 0.52);
+        tapRipple.style.opacity = ((1 - rp) * 0.95).toFixed(3);
+        tapRipple.style.left = `${(activeTap.x * SX).toFixed(1)}px`;
+        tapRipple.style.top = `${(activeTap.y * SY).toFixed(1)}px`;
+        tapRipple.style.transform = `scale(${lerp(0.6, 3.6, easeOutCubic(rp)).toFixed(3)})`;
+      } else {
+        tapRipple.style.opacity = "0";
+      }
+    } else {
+      touchCursor.style.opacity = "0";
+      tapRipple.style.opacity = "0";
+    }
+  };
+
+  window.seekToTime(0);
+
+  if (new URLSearchParams(location.search).get("play") === "1") {
+    const start = performance.now();
+    const tick = (now) => {
+      window.seekToTime(((now - start) / 1000) % TOTAL);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+</body>
+</html>

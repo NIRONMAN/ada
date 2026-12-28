@@ -1,0 +1,74 @@
+[
+  {
+    "t": 1.822,
+    "label": "actions_open",
+    "x": 158,
+    "y": 1205
+  },
+  {
+    "t": 4.432,
+    "label": "actions_timer",
+    "x": 442,
+    "y": 813
+  },
+  {
+    "t": 6.846,
+    "label": "mic_open",
+    "x": 537,
+    "y": 1205
+  },
+  {
+    "t": 9.553,
+    "label": "mic_cancel",
+    "x": 308,
+    "y": 815
+  },
+  {
+    "t": 10.857,
+    "label": "persona_open",
+    "x": 661,
+    "y": 114
+  },
+  {
+    "t": 13.373,
+    "label": "persona_close",
+    "x": 360,
+    "y": 620
+  },
+  {
+    "t": 14.467,
+    "label": "drawer_open",
+    "x": 61,
+    "y": 114
+  },
+  {
+    "t": 16.974,
+    "label": "goals_open",
+    "x": 180,
+    "y": 320
+  },
+  {
+    "t": 19.683,
+    "label": "drawer_open_2",
+    "x": 61,
+    "y": 114
+  },
+  {
+    "t": 20.887,
+    "label": "settings_open",
+    "x": 190,
+    "y": 1216
+  },
+  {
+    "t": 23.787,
+    "label": "settings_close",
+    "x": 660,
+    "y": 114
+  },
+  {
+    "t": 25.696,
+    "label": "end",
+    "x": 360,
+    "y": 640
+  }
+]

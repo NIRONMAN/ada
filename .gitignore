@@ -8,3 +8,6 @@ local.properties
 .env.*
 **/google-services.json
 /.release-signing/
+demo-mvp/out/*
+!demo-mvp/out/redmi_walkthrough.mp4
+!demo-mvp/out/redmi_events.json
